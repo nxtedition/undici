@@ -24,11 +24,15 @@ response.
 
 ## Async context
 
-Async context is opt-in through a `{ telemetry }` hooks object on each
-`request()` or `dispatch()` call. Omit it, or pass `null`/`false`, to leave the
-request uninstrumented. The client installs no context manager,
-SDK, exporter, `AsyncResource`, or async hooks. Without telemetry, transport
-callbacks have no request-context guarantee.
+A dispatch handler's callbacks run in the async context that dispatched the
+request. That includes the request body hooks, and holds even when the request
+reuses a socket another request opened or waits in a `Pool`'s queue. The
+`request()` callback and the response body's events follow, so
+`AsyncLocalStorage` stores read there return the caller's values.
+
+Tracing is opt-in through a `{ telemetry }` hooks object on each `request()` or
+`dispatch()` call. Omit it, or pass `null`/`false`, to leave the request
+uninstrumented. The client installs no context manager, SDK or exporter.
 
 ```js
 const client = new Client(origin);
