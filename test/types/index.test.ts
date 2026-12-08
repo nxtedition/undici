@@ -369,4 +369,3 @@ undiciRequire.headerNameToString(headerNameBuffer, 0, headerNameBuffer.length) s
 headerNameToString('Content-Type', 0, 12)
 // @ts-expect-error offset and length are required
 headerNameToString(headerNameBuffer)
-
