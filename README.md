@@ -22,6 +22,13 @@ A 204 or 304 to a non-HEAD request that also carries `Transfer-Encoding`
 closes the connection, so bytes after it can't be taken for a pipelined
 response.
 
+## Migrating request telemetry
+
+Starting with `@nxtedition/undici` 14, send traced requests through
+`@nxtedition/nxt-undici` and pass the captured context as `telemetry`, for
+example `telemetry: httpTelemetry.capture()`. Direct transport requests ignore
+the old `telemetry` option.
+
 ## Request body hooks
 
 A `dispatch()` handler can observe the request being written with three
