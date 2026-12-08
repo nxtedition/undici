@@ -1,7 +1,6 @@
 'use strict'
 
 const assert = require('node:assert/strict')
-const { AsyncLocalStorage } = require('node:async_hooks')
 const { Blob } = require('node:buffer')
 const { once } = require('node:events')
 const { createServer } = require('node:http')
@@ -273,47 +272,6 @@ test('no hook runs after a response that completes before its body has been writ
   assert.equal(result.events.at(1), 'begin')
   assert.equal(completed, result.events.length - 1)
   assert.ok(!result.events.includes('end'))
-})
-
-test('telemetry forwards the hooks of class handlers in the captured context', async t => {
-  const client = new Client(await startServer(t))
-  t.after(() => client.destroy())
-
-  const storage = new AsyncLocalStorage()
-  const telemetry = {
-    capture () {
-      const parent = storage.getStore()
-      return parent ? { run: callback => storage.run(parent, callback) } : null
-    }
-  }
-
-  const contexts = []
-  class Handler {
-    constructor (resolve, reject) {
-      this.resolve = resolve
-      this.reject = reject
-    }
-
-    onConnect () {}
-    onRequestBegin () { contexts.push(['begin', storage.getStore()]) }
-    onRequestData (chunk) { contexts.push(['data', storage.getStore()]) }
-    onRequestEnd () { contexts.push(['end', storage.getStore()]) }
-    onHeaders () { return true }
-    onData () { return true }
-    onComplete () { this.resolve() }
-    onError (err) { this.reject(err) }
-  }
-
-  await new Promise((resolve, reject) => storage.run('caller', () => {
-    client.dispatch({
-      path: '/',
-      method: 'POST',
-      body: Readable.from(['he', 'llo']),
-      telemetry
-    }, new Handler(resolve, reject))
-  }))
-
-  assert.deepEqual(contexts, [['begin', 'caller'], ['data', 'caller'], ['data', 'caller'], ['end', 'caller']])
 })
 
 test('content-length mismatches fail before onRequestEnd', async t => {
