@@ -15,6 +15,57 @@ async function isCollected (ref) {
 }
 
 describe('Readable', () => {
+  test('body mixins preserve order across coalesced and direct chunks', async (t) => {
+    const chunks = [
+      Buffer.from('{"value":"'),
+      ...Array.from({ length: 26 }, (_, index) => Buffer.alloc(4095, 65 + index)),
+      Buffer.alloc(4096, 90),
+      Buffer.from('x"}')
+    ]
+    const expected = Buffer.concat(chunks).toString()
+
+    for (const [type, toText] of Object.entries({
+      arrayBuffer: value => Buffer.from(value).toString(),
+      blob: value => value.text(),
+      bytes: value => Buffer.from(value).toString(),
+      json: value => JSON.stringify(value),
+      text: value => value
+    })) {
+      const body = new Readable({ resume () {}, abort () {} })
+      body.setEncoding('utf8')
+      for (const chunk of chunks.slice(0, 12)) {
+        body.push(chunk)
+      }
+
+      const result = body[type]()
+      await Promise.resolve()
+      for (const chunk of chunks.slice(12)) {
+        body.push(chunk)
+      }
+      body.push(null)
+      t.assert.equal(await toText(await result), expected, type)
+    }
+  })
+
+  test('coalescing releases small chunks before the body ends', async (t) => {
+    const body = new Readable({ resume () {}, abort () {} })
+    const result = body.bytes()
+    await Promise.resolve()
+    const chunkRef = (() => {
+      let chunk
+      for (let i = 0; i < 32; i++) {
+        chunk = Buffer.from('abc')
+        body.push(chunk)
+      }
+      return new WeakRef(chunk)
+    })()
+
+    const collected = await isCollected(chunkRef)
+    body.push(null)
+    t.assert.equal((await result).length, 96)
+    t.assert.ok(collected)
+  })
+
   test('avoid body reordering', async function (t) {
     t = tspl(t, { plan: 1 })
 
