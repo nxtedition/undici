@@ -47,7 +47,7 @@ describe('Readable', () => {
     }
   })
 
-  test('coalescing releases small chunks before the body ends', async (t) => {
+  test('coalescing releases small chunks before the body ends', { skip: typeof global.gc !== 'function' }, async (t) => {
     const body = new Readable({ resume () {}, abort () {} })
     const result = body.bytes()
     await Promise.resolve()
