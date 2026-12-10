@@ -13,6 +13,41 @@ const net = require('node:net')
 const { promisify } = require('node:util')
 const { InvalidArgumentError } = require('../lib/core/errors')
 
+test('destroying an unread response body needs no error listener', async (t) => {
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'content-length': 1 })
+    if (req.url === '/pending') {
+      res.flushHeaders()
+      return
+    }
+    res.end('x')
+  })
+  t.after(() => server.close())
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+
+  const client = new Client(`http://127.0.0.1:${server.address().port}`)
+  t.after(() => client.destroy())
+
+  const { body } = await client.request({ path: '/', method: 'GET' })
+  if (body.readableLength === 0) {
+    await EE.once(body, 'readable')
+  }
+  const closed = new Promise(resolve => body.once('close', resolve))
+  body.destroy()
+  await closed
+
+  t.assert.equal(body.errored.code, 'UND_ERR_ABORTED')
+  await t.assert.rejects(body.text(), { code: 'UND_ERR_ABORTED' })
+  const next = await client.request({ path: '/', method: 'GET' })
+  t.assert.equal(await next.body.text(), 'x')
+
+  const pending = await client.request({ path: '/pending', method: 'GET' })
+  const pendingClosed = new Promise(resolve => pending.body.once('close', resolve))
+  pending.body.destroy()
+  await pendingClosed
+  t.assert.equal(pending.body.listenerCount('error'), 0)
+})
+
 test('request dump head', async (t) => {
   t = tspl(t, { plan: 3 })
 
