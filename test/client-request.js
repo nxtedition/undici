@@ -16,6 +16,10 @@ const { InvalidArgumentError } = require('../lib/core/errors')
 test('destroying an unread response body needs no error listener', async (t) => {
   const server = createServer((req, res) => {
     res.writeHead(200, { 'content-length': 1 })
+    if (req.url === '/pending') {
+      res.flushHeaders()
+      return
+    }
     res.end('x')
   })
   t.after(() => server.close())
@@ -36,6 +40,12 @@ test('destroying an unread response body needs no error listener', async (t) => 
   await t.assert.rejects(body.text(), { code: 'UND_ERR_ABORTED' })
   const next = await client.request({ path: '/', method: 'GET' })
   t.assert.equal(await next.body.text(), 'x')
+
+  const pending = await client.request({ path: '/pending', method: 'GET' })
+  const pendingClosed = new Promise(resolve => pending.body.once('close', resolve))
+  pending.body.destroy()
+  await pendingClosed
+  t.assert.equal(pending.body.listenerCount('error'), 0)
 })
 
 test('request dump head', async (t) => {
