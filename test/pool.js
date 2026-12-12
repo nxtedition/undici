@@ -1521,3 +1521,92 @@ test('pool.destroy() during close() releases a retiring client', async (t) => {
   await new Promise((resolve) => setImmediate(resolve))
   assert.strictEqual(pool[kRetiring].size, 0, 'the destroyed client is no longer tracked')
 })
+
+test('a queued upload error settles immediately and lets pool.close finish', { timeout: 5000 }, async t => {
+  const pool = new Pool('http://example.test', { connections: 1, connect () {} })
+  t.after(() => pool.destroy())
+  const controller = new AbortController()
+  const first = assert.rejects(pool.request({
+    method: 'GET', path: '/', signal: controller.signal
+  }), { name: 'AbortError' })
+  const body = new Readable({ read () {} })
+  const failure = new Error('upload failed')
+  const upload = assert.rejects(pool.request({ method: 'PUT', path: '/', body }), err => err === failure)
+  assert.strictEqual(pool.stats.queued, 1)
+  const closing = pool.close()
+  body.destroy(failure)
+  await upload
+  assert.strictEqual(pool.stats.queued, 0)
+  controller.abort()
+  await Promise.all([first, closing])
+})
+
+test('a queued upload hands off its error listener when dispatched', { timeout: 5000 }, async t => {
+  const server = createServer(async (req, res) => {
+    let data = ''
+    for await (const chunk of req) data += chunk
+    res.end(data)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const pool = new Pool(`http://127.0.0.1:${server.address().port}`, { connections: 1 })
+  t.after(async () => {
+    await pool.destroy()
+    server.close()
+  })
+
+  const first = pool.request({ method: 'GET', path: '/' })
+  const body = Readable.from(['payload'])
+  const upload = pool.request({ method: 'POST', path: '/', body })
+  assert.strictEqual(pool.stats.queued, 1)
+  const [queuedListener] = body.listeners('error')
+  assert.ok(queuedListener)
+  await (await first).body.dump()
+  assert.strictEqual(await (await upload).body.text(), 'payload')
+  assert.ok(!body.listeners('error').includes(queuedListener))
+})
+
+test('destroy removes the queued upload listener before reporting the error', async t => {
+  const pool = new Pool('http://example.test', { connections: 1, connect () {} })
+  const failure = new Error('shutdown')
+  const first = assert.rejects(pool.request({ method: 'GET', path: '/' }), failure)
+  const body = new Readable({ read () {} })
+  t.after(() => body.destroy())
+  const errors = []
+  pool.dispatch({ method: 'PUT', path: '/', body }, {
+    onConnect () {},
+    onHeaders () {},
+    onData () {},
+    onComplete () {},
+    onError (err) {
+      errors.push(err)
+      assert.strictEqual(body.listenerCount('error'), 0)
+    }
+  })
+  assert.strictEqual(body.listenerCount('error'), 1)
+  await pool.destroy(failure)
+  await first
+  assert.deepStrictEqual(errors, [failure])
+})
+
+for (const Dispatcher of [Client, Pool]) {
+  test(`${Dispatcher.name} handles a deferred upload error during shutdown`, { timeout: 5000 }, async () => {
+    const dispatcher = new Dispatcher('http://example.test', { connections: 1, connect () {} })
+    const reason = new Error('shutdown')
+    const first = assert.rejects(dispatcher.request({ method: 'GET', path: '/' }), reason)
+    const body = new Readable({ read () {} })
+    const errors = []
+    dispatcher.dispatch({ method: 'POST', path: '/', body }, {
+      onConnect () {},
+      onHeaders () {},
+      onData () {},
+      onComplete () {},
+      onError (err) { errors.push(err) }
+    })
+    body.destroy(new Error('read failed'))
+    await dispatcher.destroy(reason)
+    await first
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepStrictEqual(errors, [reason])
+    assert.strictEqual(body.listenerCount('error'), 0)
+  })
+}
