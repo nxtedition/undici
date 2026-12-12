@@ -103,6 +103,9 @@ synchronously after the abort, can reuse the attempt. If it needs a different
 TLS server name, it starts a matching connection. Destroying the dispatcher
 also cancels its pending socket.
 
+Calling `agent.destroy(reason)` during `agent.close()` cancels outstanding
+work in the closing clients and pools. Both calls settle after shutdown.
+
 The built-in connector returns its connecting socket. A custom `connect`
 function can opt into cancellation by returning its connecting `net.Socket` or
 `tls.TLSSocket`. For callback-only connectors and other return values, the
