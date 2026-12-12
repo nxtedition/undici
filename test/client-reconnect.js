@@ -1,5 +1,6 @@
 'use strict'
 
+const assert = require('node:assert/strict')
 const { tspl } = require('@matteo.collina/tspl')
 const { test, after } = require('node:test')
 const { once } = require('node:events')
@@ -57,3 +58,39 @@ test('multiple reconnect', async (t) => {
   })
   await t.completed
 })
+
+for (const code of ['ECONNREFUSED', 'ERR_TLS_CERT_ALTNAME_INVALID']) {
+  test(`a retry dispatched from onError survives ${code}`, { timeout: 5000 }, async t => {
+    const first = Object.assign(new Error('first connection failed'), { code })
+    const second = new Error('second connection failed')
+    let attempts = 0
+    const client = new Client('https://example.test', {
+      connect (opts, callback) {
+        callback(++attempts === 1 ? first : second)
+      }
+    })
+    t.after(() => client.destroy())
+    const opts = { method: 'GET', path: '/' }
+    const errors = []
+    const retry = Promise.withResolvers()
+    const failures = []
+    client.on('connectionError', (origin, targets, err) => failures.push(err))
+    client.dispatch(opts, {
+      onConnect () {},
+      onHeaders () {},
+      onData () {},
+      onComplete () {},
+      onError (err) {
+        errors.push(err)
+        retry.resolve(client.request(opts).catch(err => err))
+      }
+    })
+    const queued = client.request(opts).catch(err => err)
+
+    assert.equal(await queued, first)
+    assert.equal(await retry.promise, second)
+    assert.deepEqual(errors, [first])
+    assert.deepEqual(failures, [first, second])
+    assert.equal(attempts, 2)
+  })
+}
