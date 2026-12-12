@@ -6,7 +6,7 @@ const { once } = require('node:events')
 const { createServer } = require('node:http')
 const { Readable } = require('node:stream')
 const { test } = require('node:test')
-const { Client, errors } = require('..')
+const { Agent, Client, errors } = require('..')
 
 async function startServer (t, handler) {
   const server = createServer(handler ?? (async (req, res) => {
@@ -296,3 +296,27 @@ test('content-length mismatches fail before onRequestEnd', async t => {
   assert.ok(long.error instanceof errors.RequestContentLengthMismatchError)
   assert.deepEqual(long.events, ['connect', 'error'])
 })
+
+for (const [hook, expected] of [
+  ['onRequestBegin', ['connect', 'begin', 'error']],
+  ['onRequestData', ['connect', 'begin', ['data', 'hello'], 'error']],
+  ['onRequestEnd', ['connect', 'begin', ['data', 'hello'], 'end', 'error']]
+]) {
+  test(`destroy during ${hook} interrupts Agent close`, { timeout: 5000 }, async t => {
+    const origin = await startServer(t)
+    const agent = new Agent({ connections: 1 })
+    t.after(() => agent.destroy())
+    const reason = new Error('forced shutdown')
+    let shutdown
+    const upload = dispatch(agent, { origin, path: '/', method: 'POST', body: 'hello' }, {
+      [hook] () { shutdown = agent.destroy(reason) }
+    })
+    const queued = agent.request({ origin, path: '/next', method: 'GET' })
+    const closing = agent.close()
+    const result = await upload
+    await assert.rejects(queued, err => err === reason)
+    await Promise.all([closing, shutdown])
+    assert.equal(result.error, reason)
+    assert.deepEqual(result.events, expected)
+  })
+}
