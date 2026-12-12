@@ -17,7 +17,7 @@ const { closeServerAsPromise } = require('../utils/node-http')
 
 class IteratorError extends Error {}
 
-test('GET errors and reconnect with pipelining 1', async (t) => {
+test('GET errors and reconnect', async (t) => {
   const p = tspl(t, { plan: 9 })
 
   const server = createServer()
@@ -37,12 +37,10 @@ test('GET errors and reconnect with pipelining 1', async (t) => {
   t.after(closeServerAsPromise(server))
 
   server.listen(0, () => {
-    const client = new Client(`http://localhost:${server.address().port}`, {
-      pipelining: 1
-    })
+    const client = new Client(`http://localhost:${server.address().port}`)
     t.after(client.destroy.bind(client))
 
-    client.request({ path: '/', method: 'GET', idempotent: false, opaque: 'asd' }, (err, data) => {
+    client.request({ path: '/', method: 'GET', opaque: 'asd' }, (err, data) => {
       p.ok(err instanceof Error) // we are expecting an error
       p.strictEqual(data.opaque, 'asd')
     })
@@ -64,7 +62,7 @@ test('GET errors and reconnect with pipelining 1', async (t) => {
   await p.completed
 })
 
-test('GET errors and reconnect with pipelining 3', async (t) => {
+test('consecutive GET errors and reconnect', async (t) => {
   const server = createServer()
   const requestsThatWillError = 3
   let requests = 0
@@ -76,11 +74,7 @@ test('GET errors and reconnect with pipelining 3', async (t) => {
       // request received, destroying
       p.ok(1)
 
-      // socket might not be there if it was destroyed by another
-      // pipelined request
-      if (res.socket) {
-        res.socket.destroy()
-      }
+      res.socket.destroy()
     } else {
       p.strictEqual('/', req.url)
       p.strictEqual('GET', req.method)
@@ -91,21 +85,19 @@ test('GET errors and reconnect with pipelining 3', async (t) => {
   t.after(closeServerAsPromise(server))
 
   server.listen(0, () => {
-    const client = new Client(`http://localhost:${server.address().port}`, {
-      pipelining: 3
-    })
+    const client = new Client(`http://localhost:${server.address().port}`)
     t.after(client.destroy.bind(client))
 
     // all of these will error
     for (let i = 0; i < 3; i++) {
-      client.request({ path: '/', method: 'GET', idempotent: false, opaque: 'asd' }, (err, data) => {
+      client.request({ path: '/', method: 'GET', opaque: 'asd' }, (err, data) => {
         p.ok(err instanceof Error) // we are expecting an error
         p.strictEqual(data.opaque, 'asd')
       })
     }
 
     // this will be queued up
-    client.request({ path: '/', method: 'GET', idempotent: false }, (err, { statusCode, headers, body }) => {
+    client.request({ path: '/', method: 'GET' }, (err, { statusCode, headers, body }) => {
       p.ifError(err)
       p.strictEqual(statusCode, 200)
       p.strictEqual(headers['content-type'], 'text/plain')
@@ -122,8 +114,8 @@ test('GET errors and reconnect with pipelining 3', async (t) => {
   await p.completed
 })
 
-function errorAndPipelining (type) {
-  test(`POST with a ${type} that errors and pipelining 1 should reconnect`, async (t) => {
+function uploadError (type) {
+  test(`POST with a ${type} that errors should reconnect`, async (t) => {
     const p = tspl(t, { plan: 12 })
 
     const server = createServer()
@@ -176,7 +168,7 @@ function errorAndPipelining (type) {
       })
 
       // this will be queued up
-      client.request({ path: '/', method: 'GET', idempotent: false }, (err, { statusCode, headers, body }) => {
+      client.request({ path: '/', method: 'GET' }, (err, { statusCode, headers, body }) => {
         p.ifError(err)
         p.strictEqual(statusCode, 200)
         p.strictEqual(headers['content-type'], 'text/plain')
@@ -194,11 +186,11 @@ function errorAndPipelining (type) {
   })
 }
 
-errorAndPipelining(consts.STREAM)
-errorAndPipelining(consts.ASYNC_ITERATOR)
+uploadError(consts.STREAM)
+uploadError(consts.ASYNC_ITERATOR)
 
-function errorAndChunkedEncodingPipelining (type) {
-  test(`POST with chunked encoding, ${type} body that errors and pipelining 1 should reconnect`, async (t) => {
+function chunkedUploadError (type) {
+  test(`POST with chunked encoding, ${type} body that errors should reconnect`, async (t) => {
     const p = tspl(t, { plan: 12 })
 
     const server = createServer()
@@ -264,8 +256,8 @@ function errorAndChunkedEncodingPipelining (type) {
   })
 }
 
-errorAndChunkedEncodingPipelining(consts.STREAM)
-errorAndChunkedEncodingPipelining(consts.ASYNC_ITERATOR)
+chunkedUploadError(consts.STREAM)
+chunkedUploadError(consts.ASYNC_ITERATOR)
 
 test('invalid options throws', (t, done) => {
   try {
@@ -475,14 +467,6 @@ test('invalid options throws', (t, done) => {
   }
 
   try {
-    new Client(new URL('http://localhost:200'), { keepAlive: false }) // eslint-disable-line
-    assert.ok(0)
-  } catch (err) {
-    assert.ok(err instanceof errors.InvalidArgumentError)
-    assert.strictEqual(err.message, 'unsupported keepAlive, use pipelining=0 instead')
-  }
-
-  try {
     new Client(new URL('http://localhost:200'), { idleTimeout: 30e3 }) // eslint-disable-line
     assert.ok(0)
   } catch (err) {
@@ -614,37 +598,6 @@ test('invalid options throws', (t, done) => {
   }
 
   done()
-})
-
-test('pipelining must be a non-negative integer', (t) => {
-  const invalid = ['x', '1', -1, 1.5, NaN, Infinity, true, {}]
-  const message = 'pipelining must be a positive integer or zero'
-
-  for (const pipelining of invalid) {
-    assert.throws(
-      () => new Client('http://localhost:200', { pipelining }),
-      (err) => err instanceof errors.InvalidArgumentError && err.message === message,
-      `constructor accepted ${String(pipelining)}`
-    )
-  }
-
-  const client = new Client('http://localhost:200', { pipelining: 2 })
-  t.after(() => client.destroy())
-
-  for (const pipelining of invalid) {
-    assert.throws(
-      () => { client.pipelining = pipelining },
-      (err) => err instanceof errors.InvalidArgumentError && err.message === message,
-      `setter accepted ${String(pipelining)}`
-    )
-    assert.strictEqual(client.pipelining, 2)
-  }
-
-  for (const pipelining of [0, 1, 10, null, undefined]) {
-    new Client('http://localhost:200', { pipelining }).destroy()
-    client.pipelining = pipelining
-    assert.strictEqual(client.pipelining, pipelining)
-  }
 })
 
 test('POST which fails should error response', async (t) => {
@@ -981,9 +934,7 @@ function socketFailEndWrite (type) {
     t.after(closeServerAsPromise(server))
 
     server.listen(0, () => {
-      const client = new Client(`http://localhost:${server.address().port}`, {
-        pipelining: 2
-      })
+      const client = new Client(`http://localhost:${server.address().port}`)
       t.after(client.destroy.bind(client))
 
       const _err = new Error('kaboom')
@@ -1028,9 +979,7 @@ test('queued request should not fail on socket destroy', async (t) => {
   t.after(closeServerAsPromise(server))
 
   server.listen(0, () => {
-    const client = new Client(`http://localhost:${server.address().port}`, {
-      pipelining: 1
-    })
+    const client = new Client(`http://localhost:${server.address().port}`)
     t.after(client.destroy.bind(client))
 
     client.request({
@@ -1071,9 +1020,7 @@ test('queued request should fail on client destroy', async (t) => {
   t.after(closeServerAsPromise(server))
 
   server.listen(0, () => {
-    const client = new Client(`http://localhost:${server.address().port}`, {
-      pipelining: 1
-    })
+    const client = new Client(`http://localhost:${server.address().port}`)
     t.after(client.destroy.bind(client))
 
     let requestErrored = false
@@ -1105,7 +1052,7 @@ test('queued request should fail on client destroy', async (t) => {
   await p.completed
 })
 
-test('retry idempotent inflight', async (t) => {
+test('queued requests after a failed upload', async (t) => {
   const p = tspl(t, { plan: 3 })
 
   const server = createServer()
@@ -1115,9 +1062,7 @@ test('retry idempotent inflight', async (t) => {
   t.after(closeServerAsPromise(server))
 
   server.listen(0, () => {
-    const client = new Client(`http://localhost:${server.address().port}`, {
-      pipelining: 3
-    })
+    const client = new Client(`http://localhost:${server.address().port}`)
     t.after(() => { return client.close() })
 
     client.request({

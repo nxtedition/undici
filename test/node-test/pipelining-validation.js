@@ -4,59 +4,63 @@ const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { createServer } = require('node:http')
 const { once } = require('node:events')
-const { Pool, Agent, errors } = require('../..')
+const { setImmediate } = require('node:timers/promises')
+const { Client, Pool, Agent, errors } = require('../..')
 
 const factories = [
+  ['Client', (origin, options) => new Client(origin, options)],
   ['Pool', (origin, options) => new Pool(origin, options)],
   ['Agent with one connection', (origin, options) => new Agent({ ...options, connections: 1 })],
   ['Agent with a pool', (origin, options) => new Agent(options)]
 ]
 
 for (const [name, createDispatcher] of factories) {
-  test(`${name} preserves invalid pipelining values for Client validation`, async () => {
+  test(`${name} rejects pipelining and invalid keepAlive options`, () => {
     const origin = 'http://localhost:200'
-    const invalid = ['x', '1', -1, 1.5, NaN, Infinity, -Infinity, true, {}, Symbol('pipelining'), () => 1, 1n, { toJSON: () => 1 }]
-
-    for (const pipelining of invalid) {
-      let connects = 0
-      const dispatcher = createDispatcher(origin, {
-        pipelining,
-        connect (options, callback) {
-          connects++
-          callback(new Error('unexpected connection'))
-        }
-      })
-      const checkError = (err) => err instanceof errors.InvalidArgumentError &&
-        err.message === 'pipelining must be a positive integer or zero'
-
-      try {
-        await assert.rejects(dispatcher.request({ origin, method: 'GET', path: '/' }), checkError)
-        await assert.rejects(new Promise((resolve, reject) => {
-          dispatcher.request({ origin, method: 'GET', path: '/' }, (err) => {
-            if (err) reject(err)
-            else resolve()
-          })
-        }), checkError)
-        assert.equal(connects, 0)
-      } finally {
-        await dispatcher.destroy()
-      }
+    for (const pipelining of [1, 2, -1, 1.5, '0', NaN, Infinity, true, null, {}, 0n]) {
+      assert.throws(() => createDispatcher(origin, { pipelining }), errors.InvalidArgumentError)
+    }
+    for (const keepAlive of ['false', 0, null, {}]) {
+      assert.throws(() => createDispatcher(origin, { keepAlive }), errors.InvalidArgumentError)
     }
   })
 
-  test(`${name} accepts valid and nullish pipelining values`, async (t) => {
-    const server = createServer((req, res) => res.end('ok'))
-    t.after(() => new Promise((resolve) => server.close(resolve)))
-    server.listen(0)
+  test(`${name} controls connection reuse`, async t => {
+    const headers = []
+    const sockets = new Set()
+    const server = createServer((req, res) => {
+      headers.push(req.headers.connection)
+      sockets.add(req.socket)
+      // Even if the peer advertises reuse, the client must honor keepAlive: false.
+      res.shouldKeepAlive = true
+      res.setHeader('connection', 'keep-alive')
+      res.end('ok')
+    })
+    server.listen(0, '127.0.0.1')
     await once(server, 'listening')
-    const origin = `http://localhost:${server.address().port}`
+    t.after(() => server.close())
+    const origin = `http://127.0.0.1:${server.address().port}`
 
-    for (const pipelining of [0, 1, 10, null, undefined]) {
-      const dispatcher = createDispatcher(origin, { pipelining })
+    for (const [options, reuse] of [
+      [{}, true],
+      [{ keepAlive: true }, true],
+      [{ keepAlive: false }, false],
+      [{ pipelining: 0 }, false],
+      [{ pipelining: 0, keepAlive: true }, false]
+    ]) {
+      headers.length = 0
+      sockets.clear()
+      const dispatcher = createDispatcher(origin, options)
       try {
-        const response = await dispatcher.request({ origin, method: 'GET', path: '/' })
-        assert.equal(response.statusCode, 200)
-        assert.equal(await response.body.text(), 'ok')
+        assert.equal('pipelining' in dispatcher, false)
+        for (let i = 0; i < 2; i++) {
+          const response = await dispatcher.request({ origin, method: 'GET', path: '/', reset: false })
+          assert.equal(await response.body.text(), 'ok')
+          // Allow the Client to signal drain before a Pool selects a connection.
+          await setImmediate()
+        }
+        assert.equal(sockets.size, reuse ? 1 : 2)
+        assert.deepEqual(headers, reuse ? ['keep-alive', 'keep-alive'] : ['close', 'close'])
       } finally {
         await dispatcher.destroy()
       }

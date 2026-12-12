@@ -17,7 +17,7 @@ async function deadline (promise) {
   }
 }
 
-async function fixture (t, Dispatcher, handler, pipelining = 1) {
+async function fixture (t, Dispatcher, handler) {
   const sockets = new Set()
   const requests = []
   const server = createServer((req, res) => {
@@ -29,7 +29,7 @@ async function fixture (t, Dispatcher, handler, pipelining = 1) {
   await once(server.listen(0, '127.0.0.1'), 'listening')
 
   const origin = `http://127.0.0.1:${server.address().port}`
-  const options = { connections: 1, pipelining }
+  const options = { connections: 1 }
   const dispatcher = Dispatcher === Agent ? new Agent(options) : new Dispatcher(origin, options)
   t.after(async () => {
     await dispatcher.destroy()
@@ -40,7 +40,7 @@ async function fixture (t, Dispatcher, handler, pipelining = 1) {
 }
 
 for (const Dispatcher of [Agent, Client, Pool]) {
-  test(`blocking HEAD releases a reusable ${Dispatcher.name} connection`, async (t) => {
+  test(`HEAD releases a reusable ${Dispatcher.name} connection`, async (t) => {
     const { dispatcher, origin, requests, sockets } = await fixture(t, Dispatcher, (req, res) => {
       res.setHeader('content-length', '3')
       res.end(req.method === 'HEAD' ? undefined : 'get')
@@ -48,7 +48,7 @@ for (const Dispatcher of [Agent, Client, Pool]) {
 
     for (const method of ['HEAD', 'GET']) {
       const response = await deadline(dispatcher.request({
-        origin, path: '/', method, blocking: true, reset: false
+        origin, path: '/', method, reset: false
       }))
       assert.strictEqual(response.statusCode, 200)
       assert.strictEqual(await deadline(response.body.text()), method === 'HEAD' ? '' : 'get')
@@ -60,7 +60,7 @@ for (const Dispatcher of [Agent, Client, Pool]) {
 }
 
 for (const close of ['default HEAD reset', 'peer Connection: close']) {
-  test(`blocking HEAD preserves ${close}`, async (t) => {
+  test(`HEAD preserves ${close}`, async (t) => {
     const { dispatcher, origin, sockets } = await fixture(t, Agent, (req, res) => {
       if (req.method === 'HEAD' && close === 'peer Connection: close') {
         res.setHeader('connection', 'close')
@@ -71,7 +71,6 @@ for (const close of ['default HEAD reset', 'peer Connection: close']) {
       origin,
       path: '/',
       method: 'HEAD',
-      blocking: true,
       reset: close === 'default HEAD reset' ? undefined : false
     }))
     assert.strictEqual(await deadline(head.body.text()), '')
@@ -96,14 +95,13 @@ function dispatch (dispatcher, options, callbacks = {}) {
   })
 }
 
-for (const [method, blocking, reentrant] of [
-  ['HEAD', true, true],
-  ['HEAD', false, true],
-  ['GET', false, true],
-  ['HEAD', false, false],
-  ['GET', false, false]
+for (const [method, reentrant] of [
+  ['HEAD', true],
+  ['GET', true],
+  ['HEAD', false],
+  ['GET', false]
 ]) {
-  test(`${reentrant ? 'reentrant' : 'pipelined'} ${blocking ? 'blocking' : 'nonblocking'} ${method} preserves the next HEAD blocking`, async (t) => {
+  test(`${reentrant ? 'reentrant' : 'queued'} ${method} waits for final HEAD headers`, async (t) => {
     const informational = Promise.withResolvers()
     const admitted = []
     let secondResponse
@@ -114,27 +112,27 @@ for (const [method, blocking, reentrant] of [
       } else {
         res.end()
       }
-    }, 3)
+    })
 
     let second
     let get
     function queueRemaining () {
       second = dispatch(dispatcher, {
-        origin, path: '/second', method: 'HEAD', blocking: true, reset: false
+        origin, path: '/second', method: 'HEAD', reset: false
       }, {
         onConnect () { admitted.push('second') },
         onHeaders (statusCode) {
           if (statusCode === 103) informational.resolve()
         }
       })
-      get = dispatch(dispatcher, { origin, path: '/get', method: 'GET', blocking: true }, {
+      get = dispatch(dispatcher, { origin, path: '/get', method: 'GET' }, {
         onConnect () { admitted.push('get') }
       })
       second.catch(informational.reject)
       get.catch(informational.reject)
     }
     const first = dispatch(dispatcher, {
-      origin, path: '/first', method, blocking, reset: false
+      origin, path: '/first', method, reset: false
     }, {
       onConnect () { admitted.push('first') },
       onHeaders (statusCode) {

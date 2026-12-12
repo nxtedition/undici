@@ -523,8 +523,7 @@ test('drain', async t => {
   const p = tspl(t, { plan: 2 })
 
   const dispatcher = new Agent({
-    connections: 1,
-    pipelining: 1
+    connections: 1
   })
 
   dispatcher.on('drain', () => {

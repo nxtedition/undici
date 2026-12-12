@@ -37,6 +37,14 @@ async function types (headersTimeout?: number, bodyTimeout?: number) {
     allowH2: false
   })
 
+  new Client('http://localhost', { keepAlive: false })
+  new Pool('http://localhost', { pipelining: 0 })
+  new Agent({ keepAlive: true })
+  // @ts-expect-error Pipeline depth is no longer configurable.
+  new Client('http://localhost', { pipelining: 1 })
+  // @ts-expect-error Connection reuse requires a boolean.
+  new Agent({ keepAlive: 0 })
+  // @ts-expect-error There is no runtime setter.
   client.pipelining = 2
   client.closed satisfies boolean
   client.destroyed satisfies boolean
@@ -105,8 +113,6 @@ async function types (headersTimeout?: number, bodyTimeout?: number) {
     body: undefined,
     headers: undefined,
     query: undefined,
-    idempotent: undefined,
-    blocking: undefined,
     typeOfService: undefined,
     scheduler: undefined,
     priority: undefined,

@@ -7,60 +7,17 @@ const { test } = require('node:test')
 const { Client } = require('..')
 const { kRunning } = require('../lib/core/symbols')
 
-async function setup (t) {
+test('QUERY waits for the preceding response even with the legacy request flags', async t => {
   const server = createServer()
   await new Promise((resolve) => server.listen(0, resolve))
 
-  const client = new Client(`http://localhost:${server.address().port}`, {
-    pipelining: 2
-  })
+  const client = new Client(`http://localhost:${server.address().port}`)
 
   t.after(async () => {
     await client.destroy()
     server.closeAllConnections()
     await new Promise((resolve) => server.close(resolve))
   })
-
-  return { client, server }
-}
-
-test('Client pipelines QUERY requests by default', async (t) => {
-  const { client, server } = await setup(t)
-
-  const firstRequest = once(server, 'request')
-  const firstResponse = client.request({
-    method: 'GET',
-    path: '/first',
-    blocking: false
-  })
-  const [firstIncoming, firstOutgoing] = await firstRequest
-
-  assert.equal(firstIncoming.method, 'GET')
-
-  const secondRequest = once(server, 'request', {
-    signal: AbortSignal.timeout(5_000)
-  })
-  const secondResponse = client.request({
-    method: 'QUERY',
-    path: '/second',
-    blocking: false
-  })
-
-  assert.equal(client[kRunning], 2)
-
-  const [secondIncoming, secondOutgoing] = await secondRequest
-  assert.equal(secondIncoming.method, 'QUERY')
-
-  firstOutgoing.end('first')
-  secondOutgoing.end('second')
-
-  const [first, second] = await Promise.all([firstResponse, secondResponse])
-  assert.equal(await first.body.text(), 'first')
-  assert.equal(await second.body.text(), 'second')
-})
-
-test('Client honors idempotent: false for QUERY requests', async (t) => {
-  const { client, server } = await setup(t)
 
   const firstRequest = once(server, 'request')
   const firstResponse = client.request({
@@ -79,7 +36,7 @@ test('Client honors idempotent: false for QUERY requests', async (t) => {
     method: 'QUERY',
     path: '/second',
     blocking: false,
-    idempotent: false
+    idempotent: true
   })
 
   assert.equal(client[kRunning], 1)

@@ -506,7 +506,7 @@ for (const protocol of ['http', 'https']) {
     })
   })
 
-  test(`scheduler pipelining and consumer backpressure fuzz (${protocol})`, { timeout: 120000 }, async () => {
+  test(`scheduler queue and consumer backpressure fuzz (${protocol})`, { timeout: 120000 }, async () => {
     await fc.assert(fc.asyncProperty(
       fc.array(fc.record({
         scheduled: fc.boolean(),
@@ -547,16 +547,13 @@ for (const protocol of ['http', 'https']) {
         server.listen(0, '127.0.0.1')
         await once(server, 'listening')
         const client = new Client(`${protocol}://127.0.0.1:${server.address().port}`, {
-          tls: { rejectUnauthorized: false },
-          pipelining: 6
+          tls: { rejectUnauthorized: false }
         })
         const pending = plans.map(async (plan, id) => {
           const { body } = await client.request({
             path: `/${id}`,
             method: plan.upload ? 'PUT' : 'GET',
             body: plan.upload ? UPLOAD : null,
-            idempotent: true,
-            blocking: false,
             highWaterMark: 1,
             scheduler: plan.scheduled ? scheduler.request(id) : null,
             priority: id
@@ -575,7 +572,7 @@ for (const protocol of ['http', 'https']) {
           // Let the first read queue before allowing synchronous/deferred grants.
           await tick()
           scheduler.resume()
-          await waitFor(() => result, 'pipeline or paused consumer made no progress')
+          await waitFor(() => result, 'queue or paused consumer made no progress')
           assert.deepEqual(result, { ok: true })
           await scheduler.settled()
           await client.close()

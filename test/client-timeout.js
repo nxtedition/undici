@@ -8,13 +8,12 @@ const { createServer } = require('node:http')
 const { Readable } = require('node:stream')
 const FakeTimers = require('@sinonjs/fake-timers')
 const timers = require('../lib/util/timers')
-const connectH1 = require('../lib/dispatcher/client-h1')
+const { connect } = require('../lib/dispatcher/client-h1')
 const {
   kMaxHeadersSize,
   kMaxResponseSize,
   kParser,
-  kQueue,
-  kRunningIdx
+  kRunningRequest
 } = require('../lib/core/symbols')
 
 class DummySocket extends EventEmitter {
@@ -50,11 +49,10 @@ test('parser reuses WeakRef when replacing timeout callbacks', async (t) => {
   const client = {
     [kMaxHeadersSize]: 1024,
     [kMaxResponseSize]: 1024,
-    [kQueue]: [],
-    [kRunningIdx]: 0
+    [kRunningRequest]: null
   }
 
-  await connectH1(client, socket)
+  await connect(client, socket)
   const parser = socket[kParser]
 
   parser.setTimeout(200, 0)

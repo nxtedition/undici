@@ -6,7 +6,7 @@ const { Client, errors } = require('..')
 const { createServer } = require('node:http')
 const FakeTimers = require('@sinonjs/fake-timers')
 
-test('timeout with pipelining 1', async (t) => {
+test('timeout with a single active request', async (t) => {
   t = tspl(t, { plan: 9 })
 
   const server = createServer()
@@ -25,7 +25,6 @@ test('timeout with pipelining 1', async (t) => {
 
   server.listen(0, () => {
     const client = new Client(`http://localhost:${server.address().port}`, {
-      pipelining: 1,
       headersTimeout: 500,
       bodyTimeout: 500
     })

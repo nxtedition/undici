@@ -327,7 +327,7 @@ test('Abort before timeout (AbortSignal)', async (t) => {
   await t.completed
 })
 
-test('Timeout with pipelining', async (t) => {
+test('successive queued requests time out', async (t) => {
   t = tspl(t, { plan: 3 })
 
   const clock = FakeTimers.install({
@@ -347,7 +347,6 @@ test('Timeout with pipelining', async (t) => {
 
   server.listen(0, () => {
     const client = new Client(`http://localhost:${server.address().port}`, {
-      pipelining: 10,
       headersTimeout: 50
     })
     after(() => client.destroy())

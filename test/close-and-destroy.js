@@ -1,10 +1,12 @@
 'use strict'
 
+const assert = require('node:assert/strict')
+const { once } = require('node:events')
 const { tspl } = require('@matteo.collina/tspl')
 const { test, after } = require('node:test')
 const { Client, errors } = require('..')
 const { createServer } = require('node:http')
-const { kSocket, kSize } = require('../lib/core/symbols')
+const { kSocket } = require('../lib/core/symbols')
 
 test('close waits for queued requests to finish', async (t) => {
   t = tspl(t, { plan: 16 })
@@ -62,9 +64,7 @@ test('destroy invoked all pending callbacks', async (t) => {
   after(() => server.close())
 
   server.listen(0, () => {
-    const client = new Client(`http://localhost:${server.address().port}`, {
-      pipelining: 2
-    })
+    const client = new Client(`http://localhost:${server.address().port}`)
     after(() => client.destroy())
 
     client.request({ path: '/', method: 'GET' }, (err, data) => {
@@ -96,9 +96,7 @@ test('destroy invoked all pending callbacks ticked', async (t) => {
   after(() => server.close())
 
   server.listen(0, () => {
-    const client = new Client(`http://localhost:${server.address().port}`, {
-      pipelining: 2
-    })
+    const client = new Client(`http://localhost:${server.address().port}`)
     after(() => client.destroy())
 
     let ticked = false
@@ -129,7 +127,10 @@ test('close waits until socket is destroyed', async (t) => {
     const client = new Client(`http://localhost:${server.address().port}`)
     after(() => client.destroy())
 
-    makeRequest()
+    client.request({ path: '/', method: 'GET' }, (err, data) => {
+      t.ifError(err)
+      data.body.resume()
+    })
 
     client.once('connect', () => {
       let done = false
@@ -142,87 +143,50 @@ test('close waits until socket is destroyed', async (t) => {
         t.strictEqual(done, true)
       })
     })
-
-    function makeRequest () {
-      client.request({ path: '/', method: 'GET' }, (err, data) => {
-        t.ifError(err)
-      })
-      return client[kSize] <= client.pipelining
-    }
   })
 
   await t.completed
 })
 
-test('close should still reconnect', async (t) => {
-  t = tspl(t, { plan: 6 })
-
-  const server = createServer((req, res) => {
-    res.end(req.url)
+test('destroy waits for a closing socket to settle its active request', { timeout: 5000 }, async t => {
+  const server = createServer()
+  await once(server.listen(0, '127.0.0.1'), 'listening')
+  t.after(() => server.close())
+  const client = new Client(`http://127.0.0.1:${server.address().port}`)
+  t.after(() => client.destroy())
+  const events = []
+  const pending = client.request({ method: 'GET', path: '/' }).catch(err => {
+    events.push('failed')
+    return err
   })
-  after(() => server.close())
-
-  server.listen(0, () => {
-    const client = new Client(`http://localhost:${server.address().port}`)
-    after(() => client.destroy())
-
-    client.once('connect', () => {
-      client[kSocket].destroy()
-    })
-
-    t.ok(makeRequest())
-    t.ok(!makeRequest())
-
-    client.close((err) => {
-      t.ifError(err)
-      t.strictEqual(client.closed, true)
-    })
-
-    function makeRequest () {
-      client.request({ path: '/', method: 'GET' }, (err, data) => {
-        t.ifError(err)
-        data.body.resume()
-      })
-      return client[kSize] <= client.pipelining
-    }
-  })
-
-  await t.completed
+  await once(server, 'request')
+  client.once('disconnect', () => events.push('disconnected'))
+  client[kSocket].destroy()
+  await client.destroy()
+  assert.deepEqual(events, ['disconnected', 'failed'])
+  assert.equal((await pending).code, 'UND_ERR_SOCKET')
 })
 
-test('close should call callback once finished', async (t) => {
-  t = tspl(t, { plan: 6 })
+for (const reconnect of [false, true]) {
+  test(`close drains queued requests${reconnect ? ' after reconnecting' : ''}`, { timeout: 5000 }, async t => {
+    const server = createServer((req, res) => setImmediate(() => res.end(req.url)))
+    await once(server.listen(0, '127.0.0.1'), 'listening')
+    t.after(() => server.close())
+    const client = new Client(`http://127.0.0.1:${server.address().port}`)
+    t.after(() => client.destroy())
+    if (reconnect) client.once('connect', () => client[kSocket].destroy())
 
-  const server = createServer((req, res) => {
-    setImmediate(function () {
-      res.end(req.url)
+    const responses = ['/first', '/second'].map(path =>
+      client.request({ path, method: 'GET' }).then(({ body }) => body.text())
+    )
+    const closed = new Promise((resolve, reject) => {
+      client.close(err => err ? reject(err) : resolve())
     })
+    assert.deepEqual(await Promise.all(responses), ['/first', '/second'])
+    await closed
+    assert.equal(client.closed, true)
   })
-  after(() => server.close())
-
-  server.listen(0, () => {
-    const client = new Client(`http://localhost:${server.address().port}`)
-    after(() => client.destroy())
-
-    t.ok(makeRequest())
-    t.ok(!makeRequest())
-
-    client.close((err) => {
-      t.ifError(err)
-      t.strictEqual(client.closed, true)
-    })
-
-    function makeRequest () {
-      client.request({ path: '/', method: 'GET' }, (err, data) => {
-        t.ifError(err)
-        data.body.resume()
-      })
-      return client[kSize] <= client.pipelining
-    }
-  })
-
-  await t.completed
-})
+}
 
 test('closed and destroyed errors', async (t) => {
   t = tspl(t, { plan: 4 })

@@ -149,10 +149,9 @@ for (const returnsSocket of [true, false]) {
   })
 }
 
-test('another pipelined request keeps the connection attempt', async (t) => {
+test('another queued request keeps the connection attempt', async (t) => {
   const server = await startServer(t)
   const client = new Client(server.origin, {
-    pipelining: 2,
     connect: { rejectUnauthorized: false }
   })
   t.after(() => client.destroy())

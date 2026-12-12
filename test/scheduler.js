@@ -298,7 +298,7 @@ for (const protocol of PROTOCOLS) {
     assert.deepStrictEqual(scheduler.priorities, [], 'a slot was acquired')
   })
 
-  test(`does not pipeline a scheduled buffer body behind other requests (${protocol})`, async (t) => {
+  test(`waits for the preceding response before writing a scheduled buffer (${protocol})`, async (t) => {
     let pending = null
     const methods = []
     const client = await startServer(t, protocol, (req, res) => {
@@ -308,7 +308,7 @@ for (const protocol of PROTOCOLS) {
       } else {
         req.resume().on('end', () => res.end())
       }
-    }, { pipelining: 2 })
+    })
 
     const get = client.request({ path: '/', method: 'GET' })
     await waitFor(() => pending !== null, 'the GET to reach the server')
@@ -316,7 +316,6 @@ for (const protocol of PROTOCOLS) {
       path: '/',
       method: 'PUT',
       body: buffers.buffer(),
-      idempotent: true,
       scheduler: new TestScheduler()
     })
 

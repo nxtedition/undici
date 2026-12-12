@@ -10,7 +10,7 @@ const path = require('node:path')
 const tls = require('node:tls')
 const { Client, Pool, buildConnector } = require('../..')
 
-test('TLS altname errors reject pipelined requests', async (t) => {
+test('TLS altname errors reject queued requests', async (t) => {
   const server = https.createServer({
     key: fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'key.pem')),
     cert: fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'cert.pem'))
@@ -26,11 +26,9 @@ test('TLS altname errors reject pipelined requests', async (t) => {
   await once(server, 'listening')
 
   // The fixture cert is not valid for "localhost", so connecting via that
-  // hostname triggers ERR_TLS_CERT_ALTNAME_INVALID. With pipelining > 1 this
-  // used to crash the process via an assertion instead of rejecting requests.
+  // hostname triggers ERR_TLS_CERT_ALTNAME_INVALID.
   const pool = new Pool(`https://localhost:${server.address().port}`, {
     connections: 1,
-    pipelining: 10,
     connect: {
       ca: fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'ca.pem'))
     }
