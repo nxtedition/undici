@@ -373,3 +373,19 @@ describe('Agent dispatcher lifecycle', () => {
     assert.equal(dispatchers[0].destroyed, true)
   })
 })
+
+for (const connections of [1, 2]) {
+  test(`destroy interrupts Agent close with ${connections} connection(s)`, { timeout: 5000 }, async t => {
+    const socket = new net.Socket()
+    t.after(() => socket.destroy())
+    const agent = new Agent({ connections, connect: () => socket })
+    const reason = new Error('forced shutdown')
+    const opts = { origin: 'http://example.test', path: '/', method: 'GET' }
+    const pending = assert.rejects(agent.request(opts), err => err === reason)
+    const closing = agent.close()
+
+    await agent.destroy(reason)
+    assert.equal(socket.destroyed, true)
+    await Promise.all([pending, closing])
+  })
+}
