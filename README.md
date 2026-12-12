@@ -71,6 +71,13 @@ after the request has completed, failed or been upgraded. A hook that throws
 fails the request with that error. A response can start before
 `onRequestEnd()` when the server answers early.
 
+## Pipelined uploads
+
+Streams, synchronous and asynchronous iterables, and non-empty Blobs wait
+for preceding responses to finish before writing. A connection failure can
+otherwise cause a pipelined request to be retried with an exhausted iterator.
+This also applies to idempotent methods such as QUERY.
+
 ## Closed stream bodies
 
 A stream passed as a request `body` may already be closed when the request is
