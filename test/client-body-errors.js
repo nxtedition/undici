@@ -728,3 +728,37 @@ test('a stream body destroyed without an error while it is sent fails the reques
     errors.RequestAbortedError
   )
 })
+
+test('a synchronous iterator waits for the preceding response before upload', { timeout: 5000 }, async t => {
+  let firstSocket
+  const server = createServer(async (req, res) => {
+    if (req.url === '/first') {
+      firstSocket = req.socket
+      res.write('partial')
+    } else if (req.socket !== firstSocket) {
+      let data = ''
+      for await (const chunk of req) data += chunk
+      res.end(data)
+    }
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const client = new Client(`http://127.0.0.1:${server.address().port}`, { pipelining: 2 })
+  t.after(async () => {
+    await client.destroy()
+    server.close()
+  })
+
+  const first = await client.request({ method: 'GET', path: '/first' })
+  const interrupted = assert.rejects(first.body.text())
+  function * body () {
+    yield 'payload'
+  }
+  const upload = client.request({ method: 'QUERY', path: '/second', body: body() })
+  // Let the writer run before the first connection drops. The generator
+  // cannot be rewound if it was already consumed on that connection.
+  await new Promise(resolve => setImmediate(resolve))
+  firstSocket.destroy()
+  const [, response] = await Promise.all([interrupted, upload])
+  assert.equal(await response.body.text(), 'payload')
+})
