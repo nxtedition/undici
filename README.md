@@ -92,8 +92,9 @@ created. It has nothing left to read, so:
   (`body.readableEnded === false`), such as one whose reader was cancelled
   midway: the incomplete upload is not detected.
 
-If an upload stream emits an error while waiting in a Pool queue, the
-request fails immediately with that error, without waiting for a connection.
+If an upload stream emits an error while queued in a Client or Pool,
+the request fails with that error immediately, even while a preceding
+response is still open.
 
 A stream destroyed without an error while it is being sent fails the request
 with `RequestAbortedError`.
