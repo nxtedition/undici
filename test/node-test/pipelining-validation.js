@@ -31,6 +31,9 @@ for (const [name, createDispatcher] of factories) {
     const server = createServer((req, res) => {
       headers.push(req.headers.connection)
       sockets.add(req.socket)
+      // Even if the peer advertises reuse, the client must honor keepAlive: false.
+      res.shouldKeepAlive = true
+      res.setHeader('connection', 'keep-alive')
       res.end('ok')
     })
     server.listen(0, '127.0.0.1')
@@ -51,7 +54,7 @@ for (const [name, createDispatcher] of factories) {
       try {
         assert.equal('pipelining' in dispatcher, false)
         for (let i = 0; i < 2; i++) {
-          const response = await dispatcher.request({ origin, method: 'GET', path: '/' })
+          const response = await dispatcher.request({ origin, method: 'GET', path: '/', reset: false })
           assert.equal(await response.body.text(), 'ok')
           // Allow the Client to signal drain before a Pool selects a connection.
           await setImmediate()
