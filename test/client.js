@@ -14,13 +14,8 @@ const { wrapWithAsyncIterable } = require('./utils/async-iterators')
 const EE = require('node:events')
 const { kUrl, kSize, kConnect, kBusy, kConnected, kRunning } = require('../lib/core/symbols')
 
-const hasIPv6 = (() => {
-  const iFaces = require('node:os').networkInterfaces()
-  const re = process.platform === 'win32' ? /Loopback Pseudo-Interface/ : /lo/
-  return Object.keys(iFaces).some(
-    (name) => re.test(name) && iFaces[name].some(({ family }) => family === 6)
-  )
-})()
+const hasIPv6 = Object.values(require('node:os').networkInterfaces())
+  .some(addresses => addresses.some(({ address }) => address === '::1'))
 
 test('passes socketPath to a custom connect function', async (t) => {
   const connectError = new Error('custom connect error')
@@ -510,7 +505,7 @@ test('basic head', async (t) => {
 })
 
 test('basic head (IPv6)', { skip: !hasIPv6 }, async (t) => {
-  t = tspl(t, { plan: 15 })
+  t = tspl(t, { plan: 14 })
 
   const server = createServer((req, res) => {
     t.strictEqual('/123', req.url)
@@ -521,7 +516,7 @@ test('basic head (IPv6)', { skip: !hasIPv6 }, async (t) => {
   })
   after(() => server.close())
 
-  server.listen(0, '::', () => {
+  server.listen(0, '::1', () => {
     const client = new Client(`http://[::1]:${server.address().port}`)
     after(() => client.close())
 
@@ -596,7 +591,7 @@ test('get with host header (IPv6)', { skip: !hasIPv6 }, async (t) => {
   })
   after(() => server.close())
 
-  server.listen(0, '::', () => {
+  server.listen(0, '::1', () => {
     const client = new Client(`http://[::1]:${server.address().port}`)
     after(() => client.close())
 
