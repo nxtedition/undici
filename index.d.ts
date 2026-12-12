@@ -155,6 +155,7 @@ export namespace Dispatcher {
     headers?: HeadersInit | undefined
     query?: ParsedUrlQueryInput | undefined
     idempotent?: boolean | undefined
+    /** CONNECT and protocol upgrades always block later writes until the server responds. */
     blocking?: boolean | undefined
     typeOfService?: number | null | undefined
     /**

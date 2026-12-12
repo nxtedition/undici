@@ -13,6 +13,49 @@ for (const [method, upgrade, statusCode] of [
   ['CONNECT', undefined, 200],
   ['GET', 'websocket', 101]
 ]) {
+  test(`${method} keeps the socket exclusive with reset and blocking disabled`, { timeout: 5000 }, async t => {
+    let connections = 0
+    const server = net.createServer(socket => {
+      const first = ++connections === 1
+      socket.once('data', () => {
+        if (!first) {
+          socket.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok')
+        } else if (method === 'CONNECT') {
+          socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+        } else {
+          socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n')
+        }
+      })
+    })
+    t.after(() => server.close())
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const client = new Client(`http://127.0.0.1:${server.address().port}`, { pipelining: 2 })
+    t.after(() => client.destroy())
+
+    const handoff = new Promise((resolve, reject) => {
+      client.dispatch({
+        method,
+        path: method === 'CONNECT' ? 'localhost:80' : '/',
+        upgrade,
+        reset: false,
+        blocking: false
+      }, {
+        onConnect () {},
+        onUpgrade (code, headers, socket) {
+          socket.destroy()
+          resolve(code)
+        },
+        onError: reject
+      })
+    })
+    const next = client.request({ method: 'GET', path: '/next' })
+    const [code, response] = await Promise.all([handoff, next])
+    assert.equal(code, statusCode)
+    assert.equal(await response.body.text(), 'ok')
+    assert.equal(connections, 2)
+  })
+
   test(`${method} upgrade completes the request and releases body listeners`, (t) => {
     const body = new PassThrough({ autoDestroy: false })
     t.after(() => body.destroy())
