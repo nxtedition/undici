@@ -1587,3 +1587,26 @@ test('destroy removes the queued upload listener before reporting the error', as
   await first
   assert.deepStrictEqual(errors, [failure])
 })
+
+for (const Dispatcher of [Client, Pool]) {
+  test(`${Dispatcher.name} handles a deferred upload error during shutdown`, { timeout: 5000 }, async () => {
+    const dispatcher = new Dispatcher('http://example.test', { connections: 1, connect () {} })
+    const reason = new Error('shutdown')
+    const first = assert.rejects(dispatcher.request({ method: 'GET', path: '/' }), reason)
+    const body = new Readable({ read () {} })
+    const errors = []
+    dispatcher.dispatch({ method: 'POST', path: '/', body }, {
+      onConnect () {},
+      onHeaders () {},
+      onData () {},
+      onComplete () {},
+      onError (err) { errors.push(err) }
+    })
+    body.destroy(new Error('read failed'))
+    await dispatcher.destroy(reason)
+    await first
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepStrictEqual(errors, [reason])
+    assert.strictEqual(body.listenerCount('error'), 0)
+  })
+}
