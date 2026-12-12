@@ -69,7 +69,9 @@ before its body has been written, gets `onError()` or `onComplete()` without
 `onRequestEnd()`. No hook runs
 after the request has completed, failed or been upgraded. A hook that throws
 fails the request with that error. A response can start before
-`onRequestEnd()` when the server answers early.
+`onRequestEnd()` when the server answers early. Calling `destroy(error)`
+from a hook interrupts a graceful close and fails outstanding requests with
+that error.
 
 ## Pipelined uploads
 
