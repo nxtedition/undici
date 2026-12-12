@@ -8,7 +8,7 @@ const { createServer } = require('node:http')
 const { Readable } = require('node:stream')
 const FakeTimers = require('@sinonjs/fake-timers')
 const timers = require('../lib/util/timers')
-const connectH1 = require('../lib/dispatcher/client-h1')
+const { connect } = require('../lib/dispatcher/client-h1')
 const {
   kMaxHeadersSize,
   kMaxResponseSize,
@@ -52,7 +52,7 @@ test('parser reuses WeakRef when replacing timeout callbacks', async (t) => {
     [kRunningRequest]: null
   }
 
-  await connectH1(client, socket)
+  await connect(client, socket)
   const parser = socket[kParser]
 
   parser.setTimeout(200, 0)

@@ -6,7 +6,7 @@ const { afterEach, test } = require('node:test')
 const FakeTimers = require('@sinonjs/fake-timers')
 
 const timers = require('../lib/util/timers')
-const connectH1 = require('../lib/dispatcher/client-h1')
+const { connect } = require('../lib/dispatcher/client-h1')
 const {
   kMaxHeadersSize,
   kMaxResponseSize,
@@ -40,7 +40,7 @@ test('Node mock timer handles refresh parser timeouts in place', async t => {
     [kMaxResponseSize]: -1
   }
 
-  await connectH1(client, socket)
+  await connect(client, socket)
 
   try {
     socket[kParser].setTimeout(10, 0)
