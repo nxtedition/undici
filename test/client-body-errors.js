@@ -6,8 +6,9 @@ const { Readable } = require('node:stream')
 const { tspl } = require('@matteo.collina/tspl')
 const { test, after } = require('node:test')
 const { createServer } = require('node:http')
+const { Socket } = require('node:net')
 const { once } = require('node:events')
-const { Client, errors } = require('..')
+const { Agent, Client, errors } = require('..')
 
 // Race a promise against a timeout so a regression (a wedged/never-settling
 // dispatcher) fails the test cleanly instead of hanging the whole suite.
@@ -761,4 +762,70 @@ test('a synchronous iterator waits for the preceding response before upload', { 
   firstSocket.destroy()
   const [, response] = await Promise.all([interrupted, upload])
   assert.equal(await response.body.text(), 'payload')
+})
+
+for (const Dispatcher of [Client, Agent]) {
+  test(`${Dispatcher.name} rejects a failed upload behind an open response`, { timeout: 5000 }, async t => {
+    let finish
+    const paths = []
+    const server = createServer((req, res) => {
+      paths.push(req.url)
+      if (req.url === '/first') {
+        res.write('still')
+        finish = () => res.end(' open')
+      } else {
+        res.end('next')
+      }
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const origin = `http://127.0.0.1:${server.address().port}`
+    const client = Dispatcher === Client ? new Client(origin) : new Agent({ connections: 1 })
+    t.after(async () => {
+      await client.destroy()
+      server.closeAllConnections()
+      server.close()
+    })
+
+    const first = await client.request({ origin, method: 'GET', path: '/first', bodyTimeout: 0 })
+    const body = new Readable({ read () {} })
+    const failure = new Error('upload failed')
+    const upload = client.request({ origin, method: 'POST', path: '/upload', body })
+    const next = client.request({ origin, method: 'GET', path: '/next' })
+    body.destroy(failure)
+    await assert.rejects(upload, err => err === failure)
+    finish()
+    assert.equal(await first.body.text(), 'still open')
+    assert.equal(await (await next).body.text(), 'next')
+    assert.deepEqual(paths, ['/first', '/next'])
+  })
+}
+
+test('a failed upload cancels an unused connection attempt', { timeout: 5000 }, async t => {
+  const socket = new Socket()
+  const started = Promise.withResolvers()
+  const client = new Client('http://example.test', {
+    connect () {
+      started.resolve()
+      return socket
+    }
+  })
+  t.after(() => client.destroy())
+  const body = new Readable({ read () {} })
+  const failure = new Error('upload failed')
+  const failures = []
+  client.dispatch({ method: 'PUT', path: '/', body }, {
+    onConnect () { assert.fail('upload should never start') },
+    onHeaders () {},
+    onData () {},
+    onComplete () {},
+    onError (err) { failures.push(err) }
+  })
+  await started.promise
+  body.destroy(failure)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(failures, [failure])
+  assert.equal(socket.destroyed, true)
+  assert.equal(body.listenerCount('error'), 0)
+  await client.close()
 })
