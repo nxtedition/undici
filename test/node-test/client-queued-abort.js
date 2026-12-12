@@ -7,18 +7,17 @@ const { test } = require('node:test')
 const { Client } = require('../..')
 
 for (const firstStatus of [200, 103]) {
-  test(`pipeline interruption after ${firstStatus} headers`, { timeout: 5000 }, async (t) => {
-    // Only a request still waiting for its final headers may restart.
-    const neighbourReceived = Promise.withResolvers()
-    let attempts = 0
+  test(`cancelling a queued request after ${firstStatus} headers`, { timeout: 5000 }, async (t) => {
+    const paths = []
+    let finish
     const server = createServer((req, res) => {
-      if (req.url === '/cancel') {
-        neighbourReceived.resolve()
-      } else if (req.url === '/next') {
+      paths.push(req.url)
+      if (req.url === '/next') {
         res.end('next')
-      } else if (++attempts > 1) {
-        res.end('complete')
-      } else if (firstStatus === 103) {
+        return
+      }
+      finish = () => res.end('complete')
+      if (firstStatus === 103) {
         res.writeEarlyHints({ link: '</style.css>; rel=preload; as=style' })
       } else {
         res.write('partial')
@@ -31,13 +30,13 @@ for (const firstStatus of [200, 103]) {
       return new Promise(resolve => server.close(resolve))
     })
 
-    const client = new Client(`http://127.0.0.1:${server.address().port}`, { pipelining: 2 })
+    const client = new Client(`http://127.0.0.1:${server.address().port}`)
     t.after(() => client.destroy())
     const received = Promise.withResolvers()
     const statuses = []
     const chunks = []
     const result = new Promise((resolve, reject) => {
-      client.dispatch({ method: 'GET', path: '/head', blocking: false }, {
+      client.dispatch({ method: 'GET', path: '/head' }, {
         onConnect () {},
         onHeaders (status) {
           statuses.push(status)
@@ -55,15 +54,16 @@ for (const firstStatus of [200, 103]) {
     })
     const controller = new AbortController()
     const neighbour = client.request({ method: 'GET', path: '/cancel', signal: controller.signal })
-    await Promise.all([received.promise, neighbourReceived.promise])
-    const outcome = firstStatus === 200 ? assert.rejects(result, { code: 'UND_ERR_SOCKET' }) : result
+    await received.promise
     const cancelled = assert.rejects(neighbour, { name: 'AbortError' })
     controller.abort()
-    await Promise.all([outcome, cancelled])
+    await cancelled
+    finish()
+    await result
 
     assert.deepEqual(statuses, firstStatus === 200 ? [200] : [103, 200])
-    assert.equal(Buffer.concat(chunks).toString(), firstStatus === 200 ? 'partial' : 'complete')
-    assert.equal(attempts, firstStatus === 200 ? 1 : 2)
+    assert.equal(Buffer.concat(chunks).toString(), firstStatus === 200 ? 'partialcomplete' : 'complete')
+    assert.deepEqual(paths, ['/head'])
     const next = await client.request({ method: 'GET', path: '/next' })
     assert.equal(await next.body.text(), 'next')
     await client.close()

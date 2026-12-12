@@ -12,7 +12,7 @@ const { Client, errors } = require('..')
 const { kSocket } = require('../lib/core/symbols')
 const { wrapWithAsyncIterable } = require('./utils/async-iterators')
 const EE = require('node:events')
-const { kUrl, kSize, kConnect, kBusy, kConnected, kRunning } = require('../lib/core/symbols')
+const { kUrl, kSize, kConnect, kBusy, kConnected } = require('../lib/core/symbols')
 
 const hasIPv6 = Object.values(require('node:os').networkInterfaces())
   .some(addresses => addresses.some(({ address }) => address === '::1'))
@@ -1664,9 +1664,7 @@ test('only one streaming req at a time', async (t) => {
   after(() => server.close())
 
   server.listen(0, () => {
-    const client = new Client(`http://localhost:${server.address().port}`, {
-      pipelining: 4
-    })
+    const client = new Client(`http://localhost:${server.address().port}`)
     after(() => client.destroy())
 
     client.request({
@@ -1687,7 +1685,6 @@ test('only one streaming req at a time', async (t) => {
       client.request({
         path: '/',
         method: 'PUT',
-        idempotent: true,
         body: new Readable({
           read () {
             setImmediate(() => {
@@ -1722,9 +1719,7 @@ test('only one async iterating req at a time', async (t) => {
   after(() => server.close())
 
   server.listen(0, () => {
-    const client = new Client(`http://localhost:${server.address().port}`, {
-      pipelining: 4
-    })
+    const client = new Client(`http://localhost:${server.address().port}`)
     after(() => client.destroy())
 
     client.request({
@@ -1752,7 +1747,6 @@ test('only one async iterating req at a time', async (t) => {
       client.request({
         path: '/',
         method: 'PUT',
-        idempotent: true,
         body
       }, (err, data) => {
         t.ifError(err)
@@ -1824,52 +1818,6 @@ test('request args validation promise', async (t) => {
 
   client.request(null).catch((err) => {
     t.ok(err instanceof errors.InvalidArgumentError)
-  })
-
-  await t.completed
-})
-
-test('increase pipelining', async (t) => {
-  t = tspl(t, { plan: 4 })
-
-  const server = createServer((req, res) => {
-    req.resume()
-  })
-  after(() => server.close())
-
-  server.listen(0, () => {
-    const client = new Client(`http://localhost:${server.address().port}`)
-    after(() => client.destroy())
-
-    client.request({
-      path: '/',
-      method: 'GET',
-      blocking: false
-    }, () => {
-      if (!client.destroyed) {
-        t.fail()
-      }
-    })
-
-    client.request({
-      path: '/',
-      method: 'GET',
-      blocking: false
-    }, () => {
-      if (!client.destroyed) {
-        t.fail()
-      }
-    })
-
-    t.strictEqual(client[kRunning], 0)
-    client.on('connect', () => {
-      t.strictEqual(client[kRunning], 0)
-      process.nextTick(() => {
-        t.strictEqual(client[kRunning], 1)
-        client.pipelining = 3
-        t.strictEqual(client[kRunning], 2)
-      })
-    })
   })
 
   await t.completed
@@ -1983,9 +1931,7 @@ test('busy', async (t) => {
   after(() => server.close())
 
   server.listen(0, () => {
-    const client = new Client(`http://localhost:${server.address().port}`, {
-      pipelining: 1
-    })
+    const client = new Client(`http://localhost:${server.address().port}`)
     after(() => client.close())
 
     client[kConnect](() => {
@@ -2014,9 +1960,7 @@ test('connected', async (t) => {
 
   server.listen(0, () => {
     const url = new URL(`http://localhost:${server.address().port}`)
-    const client = new Client(url, {
-      pipelining: 1
-    })
+    const client = new Client(url)
     after(() => client.close())
 
     client.on('connect', (origin, [self]) => {

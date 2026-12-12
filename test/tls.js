@@ -103,7 +103,6 @@
 //     tls: {
 //       servername: 'www.github.com'
 //     },
-//     pipelining: 2
 //   })
 //   t.teardown(client.close.bind(client))
 

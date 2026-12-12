@@ -2,6 +2,21 @@
 
 Internal HTTP/1.1 client for Node.js 26.
 
+## Connection reuse
+
+A Client sends one request at a time. The next request waits for the full
+response, including the body. Consume or discard the body to let the queue
+advance. For concurrent requests use a Pool or Agent with multiple connections.
+
+Client, Pool and Agent reuse HTTP/1.1 connections by default. To close each
+connection after one request, pass `{ keepAlive: false }`. This controls HTTP
+reuse independently of TCP keep-alive probes configured under `connect`.
+
+HTTP/1 pipelining and the `client.pipelining` accessor have been removed.
+Omit `pipelining: 1`. Higher depths are also rejected. Only `pipelining: 0`
+is accepted for compatibility and disables reuse even with `keepAlive: true`.
+The request options `blocking` and `idempotent` no longer affect dispatch.
+
 ## 204 and 304 responses
 
 These responses never have a body, so the response ends at the blank line
@@ -15,12 +30,10 @@ allowed:
 | response                                           | this client                                                                                         | upstream undici                                              |
 | -------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
 | 304 with a non-zero `Content-Length`               | succeeds and keeps the connection; the length describes the selected representation (RFC 9110 §8.6) | succeeds and closes the connection                           |
-| bytes after a 304 with a non-zero `Content-Length` | parsed as the next pipelined response                                                               | discarded with the connection; pipelined requests are resent |
 | 204 with a non-zero `Content-Length`               | fails with `ResponseContentLengthMismatchError` (RFC 9110 §8.6 forbids it)                          | succeeds and closes the connection                           |
 
 A 204 or 304 to a non-HEAD request that also carries `Transfer-Encoding`
-closes the connection, so bytes after it can't be taken for a pipelined
-response.
+closes the connection.
 
 ## Migrating request telemetry
 
@@ -60,25 +73,14 @@ client.dispatch(
 );
 ```
 
-The hooks run after `onConnect()`. If a pipelined request's connection closes
-before its response arrives, the request may be written again on a new
-connection and report again from `onConnect()`, so reset per-write state in
-`onRequestBegin()`. A request
-that fails or is aborted while it is written, or whose response completes
-before its body has been written, gets `onError()` or `onComplete()` without
-`onRequestEnd()`. No hook runs
+The hooks run after `onConnect()`. If a request fails, is aborted, or gets
+a complete response before the upload finishes, the handler receives
+`onError()` or `onComplete()` without `onRequestEnd()`. No hook runs
 after the request has completed, failed or been upgraded. A hook that throws
 fails the request with that error. A response can start before
 `onRequestEnd()` when the server answers early. Calling `destroy(error)`
 from a hook interrupts a graceful close and fails outstanding requests with
 that error.
-
-## Pipelined uploads
-
-Streams, synchronous and asynchronous iterables, and non-empty Blobs wait
-for preceding responses to finish before writing. A connection failure can
-otherwise cause a pipelined request to be retried with an exhausted iterator.
-This also applies to idempotent methods such as QUERY.
 
 ## Closed stream bodies
 
@@ -140,8 +142,7 @@ A request holds one of the scheduler's slots while it waits on the network:
 - **Writes.** Once the socket pushes back, a stream or iterable body pauses
   until it is granted a slot, then holds it until the socket drains. Buffer
   and string bodies over 64 KiB are written in 64 KiB chunks and pause the
-  same way; like stream bodies, they wait for the requests pipelined before
-  them to finish. Smaller ones are written at once and aren't scheduled.
+  same way. Smaller ones are written at once and aren't scheduled.
 - **Reads.** Once the response body has read everything the socket received,
   it waits for a slot before reading more, then holds it until more bytes
   arrive. A body queued for a slot leaves its bytes unread, so the server's
@@ -164,7 +165,7 @@ A completed request's scheduler can be garbage collected while its connection
 stays alive.
 
 Run `npm run test:fuzzing:scheduler` for the HTTP/HTTPS lifecycle matrix and
-seeded contention and pipelining fuzz tests. They check progress, producer
+seeded contention and backpressure fuzz tests. They check progress, producer
 cleanup, byte integrity, per-request slot accounting, and a healthy follow-up
 using the same scheduler. They also run as part of the unit suite. Increase
 the sample count with `SCHEDULER_FUZZ_RUNS=1000`; replay a failing seed with

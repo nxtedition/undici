@@ -62,9 +62,7 @@ test('destroy invoked all pending callbacks', async (t) => {
   after(() => server.close())
 
   server.listen(0, () => {
-    const client = new Client(`http://localhost:${server.address().port}`, {
-      pipelining: 2
-    })
+    const client = new Client(`http://localhost:${server.address().port}`)
     after(() => client.destroy())
 
     client.request({ path: '/', method: 'GET' }, (err, data) => {
@@ -96,9 +94,7 @@ test('destroy invoked all pending callbacks ticked', async (t) => {
   after(() => server.close())
 
   server.listen(0, () => {
-    const client = new Client(`http://localhost:${server.address().port}`, {
-      pipelining: 2
-    })
+    const client = new Client(`http://localhost:${server.address().port}`)
     after(() => client.destroy())
 
     let ticked = false
@@ -147,7 +143,7 @@ test('close waits until socket is destroyed', async (t) => {
       client.request({ path: '/', method: 'GET' }, (err, data) => {
         t.ifError(err)
       })
-      return client[kSize] <= client.pipelining
+      return client[kSize] <= 1
     }
   })
 
@@ -183,7 +179,7 @@ test('close should still reconnect', async (t) => {
         t.ifError(err)
         data.body.resume()
       })
-      return client[kSize] <= client.pipelining
+      return client[kSize] <= 1
     }
   })
 
@@ -217,7 +213,7 @@ test('close should call callback once finished', async (t) => {
         t.ifError(err)
         data.body.resume()
       })
-      return client[kSize] <= client.pipelining
+      return client[kSize] <= 1
     }
   })
 

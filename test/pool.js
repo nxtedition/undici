@@ -148,8 +148,7 @@ test('close() settles when destroy() is called while a request is queued', async
   await new Promise((resolve) => server.listen(0, resolve))
 
   const pool = new Pool(`http://localhost:${server.address().port}`, {
-    connections: 1,
-    pipelining: 1
+    connections: 1
   })
 
   pool.request({ path: '/', method: 'GET' }).catch(() => {})
@@ -456,8 +455,7 @@ test('busy', async (t) => {
 
   server.listen(0, async () => {
     const client = new Pool(`http://localhost:${server.address().port}`, {
-      connections,
-      pipelining: 2
+      connections
     })
     client.on('drain', () => {
       t.ok(true, 'pass')
@@ -523,7 +521,7 @@ for (const Dispatcher of [Client, Pool]) {
       release = () => res.end()
     })
     await new Promise(resolve => server.listen(0, resolve))
-    const dispatcher = new Dispatcher(`http://localhost:${server.address().port}`, { connections: 1, pipelining: 1 })
+    const dispatcher = new Dispatcher(`http://localhost:${server.address().port}`, { connections: 1 })
     t.after(async () => {
       release?.()
       await dispatcher.destroy()
@@ -597,8 +595,7 @@ test('pool drain skips a queued request rejected before queueing', async (t) => 
   await new Promise((resolve) => server.listen(0, resolve))
 
   const pool = new Pool(`http://localhost:${server.address().port}`, {
-    connections: 1,
-    pipelining: 1
+    connections: 1
   })
   t.after(async () => {
     releaseFirst?.()
@@ -751,8 +748,7 @@ test('pool dispatch error', async (t) => {
 
   server.listen(0, async () => {
     const client = new Pool(`http://localhost:${server.address().port}`, {
-      connections: 1,
-      pipelining: 1
+      connections: 1
     })
     after(() => client.close())
 
@@ -809,8 +805,7 @@ test('pool request abort in queue', async (t) => {
 
   server.listen(0, async () => {
     const client = new Pool(`http://localhost:${server.address().port}`, {
-      connections: 1,
-      pipelining: 1
+      connections: 1
     })
     after(() => client.close())
 
@@ -856,8 +851,7 @@ test('pool request constructor error destroy body', async (t) => {
 
   server.listen(0, async () => {
     const client = new Pool(`http://localhost:${server.address().port}`, {
-      connections: 1,
-      pipelining: 1
+      connections: 1
     })
     after(() => client.close())
 
@@ -908,7 +902,6 @@ test('pool close() closes each client once while later drains arrive', async (t)
   let closeCalls = 0
   const pool = new Pool(`http://localhost:${server.address().port}`, {
     connections: 1,
-    pipelining: 2,
     factory: (origin, opts) => {
       const client = new Client(origin, opts)
       const close = client.close
@@ -924,9 +917,7 @@ test('pool close() closes each client once while later drains arrive', async (t)
   })
   t.after(() => pool.destroy())
 
-  // Two requests fill the client and two wait in the pool queue. The client
-  // drains again after the queue empties, while it still has a request
-  // running.
+  // One request fills the Client and three wait in the Pool queue.
   const responses = []
   for (let i = 0; i < 4; i++) {
     responses.push(pool.request({ path: '/', method: 'GET' }).then(({ body }) => body.text()))
@@ -947,8 +938,7 @@ test('pool close waits for all requests', async (t) => {
 
   server.listen(0, () => {
     const client = new Pool(`http://localhost:${server.address().port}`, {
-      connections: 1,
-      pipelining: 1
+      connections: 1
     })
     after(() => client.destroy())
 
@@ -995,8 +985,7 @@ test('pool destroyed', async (t) => {
 
   server.listen(0, () => {
     const client = new Pool(`http://localhost:${server.address().port}`, {
-      connections: 1,
-      pipelining: 1
+      connections: 1
     })
     after(() => client.destroy())
 
@@ -1022,8 +1011,7 @@ test('pool destroy fails queued requests', async (t) => {
 
   server.listen(0, async () => {
     const client = new Pool(`http://localhost:${server.address().port}`, {
-      connections: 1,
-      pipelining: 1
+      connections: 1
     })
     after(() => client.destroy())
 

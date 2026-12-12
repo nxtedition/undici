@@ -149,17 +149,20 @@ test('a synchronous dump() of a 304 with a large Content-Length keeps the connec
   assert.strictEqual(connections, 1)
 })
 
-test('does not consume a pipelined response as 304 content', async (t) => {
+test('sends the queued request after a 304 with a non-zero Content-Length', async (t) => {
   let requests = 0
 
   const server = net.createServer((socket) => {
     countRequests(socket, () => {
-      if (++requests === 2) {
-        socket.end(
+      if (++requests === 1) {
+        socket.write(
           'HTTP/1.1 304 Not Modified\r\n' +
           'Content-Length: 5\r\n' +
           'Connection: keep-alive\r\n' +
-          '\r\n' +
+          '\r\n'
+        )
+      } else {
+        socket.end(
           'HTTP/1.1 200 OK\r\n' +
           'Content-Length: 5\r\n' +
           'Connection: close\r\n' +
@@ -174,13 +177,11 @@ test('does not consume a pipelined response as 304 content', async (t) => {
   await listen(server)
   t.after(() => server.close())
 
-  const client = new Client(`http://127.0.0.1:${server.address().port}`, {
-    pipelining: 2
-  })
+  const client = new Client(`http://127.0.0.1:${server.address().port}`)
   t.after(() => client.close())
 
-  const response1Promise = client.request({ path: '/first', method: 'GET', blocking: false })
-  const response2Promise = client.request({ path: '/second', method: 'GET', blocking: false })
+  const response1Promise = client.request({ path: '/first', method: 'GET' })
+  const response2Promise = client.request({ path: '/second', method: 'GET' })
   const [response1, response2] = await Promise.all([response1Promise, response2Promise])
 
   assert.strictEqual(response1.statusCode, 304)
@@ -232,66 +233,55 @@ test('preserves HEAD and 204 Content-Length handling', async (t) => {
 })
 
 for (const statusCode of [204, 304]) {
-  for (const blocking of [true, false]) {
-    test(`response ${statusCode} with Transfer-Encoding does not let trailing bytes become a pipelined response (blocking: ${blocking})`, async (t) => {
-      const forged =
-        'HTTP/1.1 200 OK\r\n' +
-        'Content-Length: 6\r\n' +
-        '\r\n' +
-        'FORGED'
-      let connections = 0
+  test(`response ${statusCode} with Transfer-Encoding does not let trailing bytes reach a queued request`, async (t) => {
+    const forged =
+      'HTTP/1.1 200 OK\r\n' +
+      'Content-Length: 6\r\n' +
+      '\r\n' +
+      'FORGED'
+    let connections = 0
 
-      const server = net.createServer((socket) => {
-        const first = connections++ === 0
-        let requests = 0
-
-        countRequests(socket, () => {
-          requests++
-
-          if (first) {
-            if (!blocking && requests < 2) {
-              return
-            }
-            if (socket.replied) {
-              return
-            }
-            socket.replied = true
-            socket.write(
-              `HTTP/1.1 ${statusCode} No Content\r\n` +
-              'Transfer-Encoding: chunked\r\n' +
-              'Connection: keep-alive\r\n' +
-              '\r\n' +
-              forged
-            )
-          } else {
-            socket.end(
-              'HTTP/1.1 200 OK\r\n' +
-              'Content-Length: 4\r\n' +
-              'Connection: close\r\n' +
-              '\r\n' +
-              'REAL'
-            )
+    const server = net.createServer((socket) => {
+      const first = connections++ === 0
+      countRequests(socket, () => {
+        if (first) {
+          if (socket.replied) {
+            return
           }
-        })
+          socket.replied = true
+          socket.write(
+            `HTTP/1.1 ${statusCode} No Content\r\n` +
+            'Transfer-Encoding: chunked\r\n' +
+            'Connection: keep-alive\r\n' +
+            '\r\n' +
+            forged
+          )
+        } else {
+          socket.end(
+            'HTTP/1.1 200 OK\r\n' +
+            'Content-Length: 4\r\n' +
+            'Connection: close\r\n' +
+            '\r\n' +
+            'REAL'
+          )
+        }
       })
-
-      await listen(server)
-      t.after(() => server.close())
-
-      const client = new Client(`http://127.0.0.1:${server.address().port}`, {
-        pipelining: 2
-      })
-      t.after(() => client.destroy())
-
-      const [response1, response2] = await Promise.all([
-        client.request({ path: '/first', method: 'GET', blocking }),
-        client.request({ path: '/second', method: 'GET', blocking })
-      ])
-
-      assert.strictEqual(response1.statusCode, statusCode)
-      assert.strictEqual(await readBody(response1.body), '')
-      assert.strictEqual(await readBody(response2.body), 'REAL')
-      assert.strictEqual(connections, 2)
     })
-  }
+
+    await listen(server)
+    t.after(() => server.close())
+
+    const client = new Client(`http://127.0.0.1:${server.address().port}`)
+    t.after(() => client.destroy())
+
+    const [response1, response2] = await Promise.all([
+      client.request({ path: '/first', method: 'GET' }),
+      client.request({ path: '/second', method: 'GET' })
+    ])
+
+    assert.strictEqual(response1.statusCode, statusCode)
+    assert.strictEqual(await readBody(response1.body), '')
+    assert.strictEqual(await readBody(response2.body), 'REAL')
+    assert.strictEqual(connections, 2)
+  })
 }

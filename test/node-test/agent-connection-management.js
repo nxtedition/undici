@@ -217,11 +217,8 @@ describe('Agent dispatcher lifecycle', () => {
     assert.equal(dispatchers[0].closed, true)
   })
 
-  test('keeps a Pool whose pipelined requests were requeued after connection: close', async t => {
-    // The first connection answers only the first of two pipelined requests,
-    // with `connection: close`. The second is requeued on the pool's client,
-    // which reconnects for it. The Agent must keep that pool rather than close
-    // it on 'disconnect' and build a new one for the next request.
+  test('keeps a Pool with queued requests after connection: close', async t => {
+    // The Pool still owns the second request while it reconnects.
     let connections = 0
     const server = net.createServer((socket) => {
       const first = connections++ === 0
@@ -237,7 +234,7 @@ describe('Agent dispatcher lifecycle', () => {
           return
         }
         if (first) {
-          if (buf.split('\r\n\r\n').length - 1 < 2 || socket.replied) {
+          if (!buf.includes('\r\n\r\n') || socket.replied) {
             return
           }
           socket.replied = true
@@ -256,7 +253,6 @@ describe('Agent dispatcher lifecycle', () => {
 
     const pools = []
     const agent = new Agent({
-      pipelining: 10,
       factory (origin, opts) {
         const pool = new Pool(origin, { ...opts, connections: 1 })
         pools.push(pool)
@@ -270,8 +266,8 @@ describe('Agent dispatcher lifecycle', () => {
     await new Promise((resolve) => setImmediate(resolve))
 
     const results = await Promise.all([
-      agent.request({ origin, path: '/1', method: 'GET', blocking: false }).then((r) => r.body.text()),
-      agent.request({ origin, path: '/2', method: 'GET', blocking: false }).then((r) => r.body.text())
+      agent.request({ origin, path: '/1', method: 'GET' }).then((r) => r.body.text()),
+      agent.request({ origin, path: '/2', method: 'GET' }).then((r) => r.body.text())
     ])
     assert.deepEqual(results, ['a', 'b'])
     assert.equal(pools[0].closed, false)

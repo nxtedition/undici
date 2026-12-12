@@ -30,7 +30,7 @@ for (const [method, upgrade, statusCode] of [
     t.after(() => server.close())
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
-    const client = new Client(`http://127.0.0.1:${server.address().port}`, { pipelining: 2 })
+    const client = new Client(`http://127.0.0.1:${server.address().port}`)
     t.after(() => client.destroy())
 
     const handoff = new Promise((resolve, reject) => {

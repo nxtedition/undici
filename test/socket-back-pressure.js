@@ -32,9 +32,7 @@ test('socket back-pressure', async (t) => {
   server.listen(0)
 
   await once(server, 'listening')
-  const client = new Client(`http://localhost:${server.address().port}`, {
-    pipelining: 1
-  })
+  const client = new Client(`http://localhost:${server.address().port}`)
   after(() => client.close())
 
   client.request({ path: '/', method: 'GET', opaque: 'asd' }, (err, data) => {

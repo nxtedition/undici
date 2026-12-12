@@ -192,7 +192,7 @@ test('basic POST with async-iterator, async await support', async (t) => {
   await t.completed
 })
 
-test('20 times GET with pipelining 10, async await support', async (t) => {
+test('20 queued GET requests, async await support', async (t) => {
   const num = 20
   t = tspl(t, { plan: 2 * num + 1 })
 
@@ -222,9 +222,7 @@ test('20 times GET with pipelining 10, async await support', async (t) => {
   })
 
   server.listen(0, () => {
-    const client = new Client(`http://localhost:${server.address().port}`, {
-      pipelining: 10
-    })
+    const client = new Client(`http://localhost:${server.address().port}`)
     after(() => client.close())
 
     for (let i = 0; i < num; i++) {
@@ -235,7 +233,7 @@ test('20 times GET with pipelining 10, async await support', async (t) => {
       await makeRequestAndExpectUrl(client, i, t)
       count--
       if (i === num - 1) {
-        t.ok(countGreaterThanOne, 'seen more than one parallel request')
+        t.strictEqual(countGreaterThanOne, false, 'only one active request per connection')
       }
     }
   })
@@ -245,7 +243,7 @@ test('20 times GET with pipelining 10, async await support', async (t) => {
 
 async function makeRequestAndExpectUrl (client, i, t) {
   try {
-    const { statusCode, body } = await client.request({ path: '/' + i, method: 'GET', blocking: false })
+    const { statusCode, body } = await client.request({ path: '/' + i, method: 'GET' })
     t.strictEqual(statusCode, 200)
     const bufs = []
     body.on('data', (buf) => {

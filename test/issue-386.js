@@ -72,7 +72,7 @@ for (const Dispatcher of [Client, Pool]) {
       }
     })
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-    const client = new Dispatcher(`http://127.0.0.1:${server.address().port}`, { connections: 1, pipelining: 1 })
+    const client = new Dispatcher(`http://127.0.0.1:${server.address().port}`, { connections: 1 })
     t.after(async () => {
       finish?.()
       await client.destroy()

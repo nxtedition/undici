@@ -155,7 +155,7 @@ test('tag-spoofed Blob bodies cannot inject headers', async (t) => {
   t.strictEqual(connections, 0, 'invalid bodies are rejected before connecting')
 })
 
-test('failing Blob stream waits for an inflight pipelined request', async (t) => {
+test('failing Blob stream waits for an inflight request', async (t) => {
   let releaseInflight
   const requests = []
   const server = createServer((req, res) => {
@@ -173,9 +173,7 @@ test('failing Blob stream waits for an inflight pipelined request', async (t) =>
   })
   await new Promise((resolve) => server.listen(0, resolve))
 
-  const client = new Client(`http://localhost:${server.address().port}`, {
-    pipelining: 2
-  })
+  const client = new Client(`http://localhost:${server.address().port}`)
   t.after(async () => {
     await client.destroy()
     server.closeAllConnections()
@@ -184,8 +182,7 @@ test('failing Blob stream waits for an inflight pipelined request', async (t) =>
 
   const inflight = await client.request({
     path: '/inflight',
-    method: 'GET',
-    blocking: false
+    method: 'GET'
   })
 
   const streamError = new Error('blob iterator failed')
@@ -207,15 +204,13 @@ test('failing Blob stream waits for an inflight pipelined request', async (t) =>
     client.request({
       path: '/blob',
       method: 'PUT',
-      idempotent: true,
-      blocking: false,
       body: blob
     }),
     10000,
     'failing Blob stream request did not settle'
   )
 
-  // Attach the rejection handler immediately while checking that busy() keeps
+  // Attach the rejection handler immediately while checking that the Client keeps
   // the Blob iterator dormant until the preceding response is complete.
   const blobRejected = blobRequest.then(
     () => assert.fail('Blob stream request should reject'),
@@ -744,7 +739,7 @@ test('a synchronous iterator waits for the preceding response before upload', { 
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  const client = new Client(`http://127.0.0.1:${server.address().port}`, { pipelining: 2 })
+  const client = new Client(`http://127.0.0.1:${server.address().port}`)
   t.after(async () => {
     await client.destroy()
     server.close()

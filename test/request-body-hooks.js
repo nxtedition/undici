@@ -187,7 +187,7 @@ for (const [name, body] of [
   for (const throws of [false, true]) {
     test(`onRequestEnd can dispatch another request and ${throws ? 'throw' : 'return'} with a ${name} body`, async t => {
       // Keep a reentrant request queued until the hook succeeds or its upload aborts.
-      const client = new Client(await startServer(t), { pipelining: 2 })
+      const client = new Client(await startServer(t))
       t.after(() => client.destroy())
 
       const failure = new Error('hook failed')
@@ -197,11 +197,10 @@ for (const [name, body] of [
       const result = await dispatch(client, {
         path: '/',
         method: 'POST',
-        blocking: false,
         body: body()
       }, {
         onRequestEnd () {
-          next = dispatch(client, { path: '/', method: 'POST', body: 'next', idempotent: true }, {
+          next = dispatch(client, { path: '/', method: 'POST', body: 'next' }, {
             onConnect () { connected = true }
           })
           connectedDuringHook = connected

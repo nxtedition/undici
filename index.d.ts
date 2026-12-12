@@ -154,9 +154,6 @@ export namespace Dispatcher {
     body?: RequestBody | undefined
     headers?: HeadersInit | undefined
     query?: ParsedUrlQueryInput | undefined
-    idempotent?: boolean | undefined
-    /** CONNECT and protocol upgrades always block later writes until the server responds. */
-    blocking?: boolean | undefined
     typeOfService?: number | null | undefined
     /**
      * Orders this request's socket I/O against other requests, e.g. with an
@@ -241,8 +238,6 @@ export namespace Dispatcher {
 export class Client extends Dispatcher {
   constructor (origin: URLInput, options?: Client.Options)
 
-  /** Maximum concurrent requests on the connection. Must be a non-negative integer; 0 disables keep-alive. */
-  pipelining: number
   readonly closed: boolean
   readonly destroyed: boolean
 }
@@ -277,8 +272,10 @@ export namespace Client {
     keepAliveMaxTimeout?: number
     keepAliveTimeoutThreshold?: number
     socketPath?: string
-    /** Maximum concurrent requests on the connection. Must be a non-negative integer; defaults to 1. Use 0 to disable keep-alive. */
-    pipelining?: number
+    /** Reuse the connection for successive requests. Defaults to true. */
+    keepAlive?: boolean
+    /** @deprecated Use keepAlive: false. Only zero is accepted and it always disables reuse. */
+    pipelining?: 0
     maxCachedSessions?: number
     connect?: buildConnector.BuildOptions | buildConnector.Connector
     tls?: buildConnector.BuildOptions
@@ -298,8 +295,6 @@ export namespace Client {
     requestTimeout?: never
     /** Unsupported; use keepAliveTimeout. */
     idleTimeout?: never
-    /** Unsupported; use pipelining = 0. */
-    keepAlive?: never
     /** Unsupported; use keepAliveMaxTimeout. */
     maxKeepAliveTimeout?: never
   }

@@ -361,9 +361,7 @@ test('connection close', async (t) => {
   server.listen(0)
 
   await once(server, 'listening')
-  const client = new Client(`http://localhost:${server.address().port}`, {
-    pipelining: 2
-  })
+  const client = new Client(`http://localhost:${server.address().port}`)
   after(() => client.close())
 
   client[kConnect](() => {
@@ -419,7 +417,7 @@ test('Disable keep alive', async (t) => {
   server.listen(0)
 
   await once(server, 'listening')
-  const client = new Client(`http://localhost:${server.address().port}`, { pipelining: 0 })
+  const client = new Client(`http://localhost:${server.address().port}`, { keepAlive: false })
   after(() => client.close())
 
   client.request({

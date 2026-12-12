@@ -37,7 +37,7 @@ describe('A client should disable session caching', () => {
         servername: 'agent1'
       }
       const client = new Client(`https://localhost:${server.address().port}`, {
-        pipelining: 0,
+        keepAlive: false,
         tls,
         maxCachedSessions: 0
       })
@@ -111,7 +111,7 @@ describe('A pool should be able to reuse TLS sessions between clients', () => {
 
     server.listen(0, async () => {
       const poolWithSessionReuse = new Pool(`https://localhost:${server.address().port}`, {
-        pipelining: 0,
+        keepAlive: false,
         connections: 100,
         maxCachedSessions: 1,
         tls: {
@@ -121,7 +121,7 @@ describe('A pool should be able to reuse TLS sessions between clients', () => {
         }
       })
       const poolWithoutSessionReuse = new Pool(`https://localhost:${server.address().port}`, {
-        pipelining: 0,
+        keepAlive: false,
         connections: 100,
         maxCachedSessions: 0,
         tls: {
