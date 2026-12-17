@@ -8,27 +8,36 @@ const { test } = require('node:test')
 const { Client } = require('..')
 const { kConnect } = require('../lib/core/symbols')
 
-test('a queued drain waits for a new request to finish', async (t) => {
-  const server = http.createServer()
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
+async function connectClient (t, server = http.createServer()) {
+  await once(server.listen(0, '127.0.0.1'), 'listening')
   const client = new Client(`http://127.0.0.1:${server.address().port}`)
   t.after(async () => {
     await client.destroy()
     await new Promise(resolve => server.close(resolve))
   })
   await new Promise(resolve => client[kConnect](resolve))
+  return client
+}
 
+function queueDrain (client) {
   const failure = new Error('request start rejected')
-  let drains = 0
-  client.on('drain', () => { drains++ })
+  let reportedError
   client.dispatch({ path: '/', method: 'GET' }, {
     onConnect () { throw failure },
     onHeaders () {},
     onData () {},
     onComplete () {},
-    onError (err) { assert.strictEqual(err, failure) }
+    onError (err) { reportedError = err }
   })
+  assert.strictEqual(reportedError, failure)
+}
+
+test('a queued drain waits for a new request to finish', async (t) => {
+  const server = http.createServer()
+  const client = await connectClient(t, server)
+  let drains = 0
+  client.on('drain', () => { drains++ })
+  queueDrain(client)
 
   const received = once(server, 'request')
   const response = client.request({ path: '/', method: 'GET' })
@@ -42,3 +51,27 @@ test('a queued drain waits for a new request to finish', async (t) => {
   assert.strictEqual(drainsWhileBusy, 0)
   assert.strictEqual(drains, 1)
 })
+
+test('a queued drain fires once when the client stays idle', async (t) => {
+  const client = await connectClient(t)
+  let drains = 0
+  client.on('drain', () => { drains++ })
+  queueDrain(client)
+
+  assert.strictEqual(drains, 0)
+  await setImmediate()
+  assert.strictEqual(drains, 1)
+})
+
+for (const method of ['close', 'destroy']) {
+  test(`a queued drain is suppressed after ${method}()`, async (t) => {
+    const client = await connectClient(t)
+    let drains = 0
+    client.on('drain', () => { drains++ })
+    queueDrain(client)
+
+    await client[method]()
+    await setImmediate()
+    assert.strictEqual(drains, 0)
+  })
+}
