@@ -60,6 +60,26 @@ test('dump resolves undefined without a signal', async () => {
   assert.strictEqual(await dumped, undefined)
 })
 
+test('a zero dump limit aborts after the first body byte', async () => {
+  const body = createBody()
+  const dumped = body.dump({ limit: 0 })
+
+  body.push(Buffer.from('x'))
+  body.push(null)
+
+  await dumped
+  assert.strictEqual(body.readableEnded, false)
+})
+
+test('an empty body ends normally with a zero dump limit', async () => {
+  const body = createBody()
+  const dumped = body.dump({ limit: 0 })
+  body.push(null)
+
+  await dumped
+  assert.strictEqual(body.readableEnded, true)
+})
+
 test('dump resolves undefined after the body has already closed', async () => {
   const body = createBody()
   body.resume()
