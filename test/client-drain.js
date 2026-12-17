@@ -52,10 +52,11 @@ test('a queued drain waits for a new request to finish', async (t) => {
   assert.strictEqual(drains, 1)
 })
 
-test('a queued drain fires once when the client stays idle', async (t) => {
+test('a queued drain fires once after consecutive request-start failures', async (t) => {
   const client = await connectClient(t)
   let drains = 0
   client.on('drain', () => { drains++ })
+  queueDrain(client)
   queueDrain(client)
 
   assert.strictEqual(drains, 0)
