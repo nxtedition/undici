@@ -142,6 +142,47 @@ for (const [method, upgrade, statusCode] of [
   })
 }
 
+// The upgraded connection speaks the new protocol only once the request has been
+// sent in full (RFC 9110 section 7.8), so the rest of the body must follow.
+test('a body still being sent when the upgrade arrives is sent in full', { timeout: 5000 }, async (t) => {
+  const received = []
+  const server = net.createServer((socket) => {
+    t.after(() => socket.destroy())
+    socket.once('data', () => {
+      socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: test\r\nConnection: Upgrade\r\n\r\n')
+    })
+    socket.on('data', (chunk) => {
+      received.push(chunk)
+      if (Buffer.concat(received).includes('0\r\n\r\n')) {
+        socket.end('done')
+      }
+    })
+  })
+  t.after(() => server.close())
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+
+  const client = new Client(`http://127.0.0.1:${server.address().port}`)
+  t.after(() => client.destroy())
+  const body = new PassThrough()
+  body.write('one')
+
+  const socket = await new Promise((resolve, reject) => {
+    client.dispatch({ method: 'POST', path: '/', upgrade: 'test', body }, {
+      onConnect () {},
+      onUpgrade (statusCode, headers, socket) { resolve(socket) },
+      onError: reject
+    })
+  })
+  t.after(() => socket.destroy())
+  body.write('two')
+  body.end()
+
+  assert.equal(Buffer.concat(await socket.toArray()).toString(), 'done')
+  assert.equal(body.errored, null)
+  assert.match(Buffer.concat(received).toString(), /\r\n\r\n3\r\none\r\n3\r\ntwo\r\n0\r\n\r\n$/)
+})
+
 test('an aborted upgrade remains an error terminal', (t) => {
   const body = new PassThrough({ autoDestroy: false })
   t.after(() => body.destroy())
