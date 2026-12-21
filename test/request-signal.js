@@ -1,5 +1,6 @@
 'use strict'
 
+const { getEventListeners, once } = require('node:events')
 const { createServer } = require('node:http')
 const assert = require('node:assert/strict')
 const { test, after } = require('node:test')
@@ -175,4 +176,37 @@ test('request preserves legacy third-party EventTarget signals', async (t) => {
 
   await assert.rejects(pending, err => err === reason)
   assert.equal(removals, 1)
+})
+
+test('an unread empty response releases the signal, a buffered one keeps it', async (t) => {
+  t = tspl(t, { plan: 6 })
+
+  const server = createServer((req, res) => {
+    res.statusCode = req.url === '/204' ? 204 : 200
+    res.end(req.url === '/buffered' ? 'asd' : undefined)
+  })
+  after(() => server.close())
+  await once(server.listen(0, '127.0.0.1'), 'listening')
+
+  const client = new Client(`http://127.0.0.1:${server.address().port}`)
+  after(() => client.destroy())
+  const ac = new AbortController()
+  // The next request on the only connection starts after the previous response
+  // has completed.
+  const completed = () => client.request({ path: '/', method: 'GET' }).then(({ body }) => body.dump())
+
+  for (const [method, path] of [['HEAD', '/'], ['GET', '/204'], ['GET', '/empty']]) {
+    await client.request({ path, method, signal: ac.signal })
+    await completed()
+    t.equal(getEventListeners(ac.signal, 'abort').length, 0, `${method} ${path}`)
+  }
+
+  const { body } = await client.request({ path: '/buffered', method: 'GET', signal: ac.signal })
+  await completed()
+  t.equal(getEventListeners(ac.signal, 'abort').length, 1)
+  const reason = new Error('stop')
+  ac.abort(reason)
+  await t.rejects(body.text(), reason)
+  t.equal(getEventListeners(ac.signal, 'abort').length, 0)
+  await t.completed
 })
