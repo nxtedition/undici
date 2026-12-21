@@ -1593,6 +1593,60 @@ for (const encrypted of [false, true]) {
   })
 }
 
+// A write error leaves bytes unread in the kernel while the response is paused, so
+// it can only be completed when its framing shows that nothing is missing.
+for (const code of ['EPIPE', 'ECONNRESET']) {
+  for (const [name, head, rest, completes] of [
+    ['a Content-Length body', 'Content-Length: 4\r\nConnection: close\r\n\r\n0', ['1', '23'], true],
+    ['a chunked body', 'Transfer-Encoding: chunked\r\n\r\n1\r\n0\r\n', ['3\r\n123\r\n', '0\r\n\r\n'], true],
+    ['a truncated Content-Length body', 'Content-Length: 5\r\nConnection: close\r\n\r\n0', ['1', '23'], false],
+    ['a truncated chunked body', 'Transfer-Encoding: chunked\r\n\r\n1\r\n0\r\n', ['3\r\n123\r\n'], false],
+    ['a body that ends with the connection', 'Connection: close\r\n\r\n0', ['1', '23'], false]
+  ]) {
+    test(`${code} write error ${completes ? 'completes' : 'fails'} a response paused by backpressure with ${name}`, async () => {
+      const socket = new Duplex({
+        read () {},
+        write (chunk, encoding, callback) {
+          callback()
+          this.push(`HTTP/1.1 200 OK\r\n${head}`)
+        }
+      })
+      const client = new Client('http://localhost', {
+        connect (opts, callback) { process.nextTick(callback, null, socket) }
+      })
+      after(() => client.destroy())
+
+      let body = ''
+      const response = new Promise((resolve, reject) => {
+        client.dispatch({ path: '/', method: 'GET' }, {
+          onConnect () {},
+          onHeaders () { return true },
+          onData (chunk) {
+            if (body === '') {
+              process.nextTick(() => {
+                for (const chunk of rest) {
+                  socket.push(chunk)
+                }
+                socket.destroy(Object.assign(new Error(`write ${code}`), { code, syscall: 'write' }))
+              })
+            }
+            body += chunk
+            return false
+          },
+          onComplete: resolve,
+          onError: reject
+        })
+      })
+      if (completes) {
+        await response
+        assert.strictEqual(body, '0123')
+      } else {
+        await assert.rejects(response)
+      }
+    })
+  }
+}
+
 test('connection reset errors on a truncated keep-alive Content-Length response paused by backpressure', async (t) => {
   t = tspl(t, { plan: 3 })
   pausedAtReset(t, (socket, payload) => {
