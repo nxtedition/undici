@@ -224,6 +224,21 @@ for (const code of ['EPIPE', 'ECONNRESET']) {
     assert.strictEqual(await res.text(), 'too big')
     assert.strictEqual(upload.destroyed, true)
   })
+
+  // Nothing shows whether more of this answer was still unread.
+  testModes(`an early response without a length fails after a ${code} write error while its read is queued`, async (t, mode) => {
+    const client = await startServer(t, {
+      mode,
+      head: 'HTTP/1.1 413 Payload Too Large\r\nconnection: close\r\n\r\n',
+      data: Buffer.from('too big'),
+      readError: { error: Object.assign(new Error(`write ${code}`), { code, syscall: 'write' }) }
+    })
+    const upload = new PassThrough()
+    upload.write('start')
+
+    await assert.rejects(client.request({ path: '/', method: 'PUT', body: upload }).then(({ body }) => body.text()), { code })
+    assert.strictEqual(upload.destroyed, true)
+  })
 }
 
 testModes('a local socket error does not drain a buffered response', async (t, mode) => {
