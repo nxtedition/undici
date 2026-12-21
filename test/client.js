@@ -6,7 +6,7 @@ const { readFileSync, createReadStream } = require('node:fs')
 const { createServer } = require('node:http')
 const net = require('node:net')
 const { createServer: createNetServer } = net
-const { Readable } = require('node:stream')
+const { Duplex, Readable } = require('node:stream')
 const { test, after } = require('node:test')
 const { Client, errors } = require('..')
 const { kSocket } = require('../lib/core/symbols')
@@ -1533,6 +1533,119 @@ test('connection reset completes a keep-alive Content-Length response paused by 
   }, expectComplete)
   await t.completed
 })
+
+// The rest of these bodies waits in the socket's own buffer while the parser is
+// paused, so completing them takes more than flushing the parser.
+for (const headers of ['Content-Length: 98304\r\nConnection: keep-alive', 'Connection: close']) {
+  test(`connection reset delivers the unread bytes of a response paused by backpressure (${headers.split('\r\n')[0]})`, async (t) => {
+    t = tspl(t, { plan: 3 })
+    pausedAtReset(t, (socket, payload) => {
+      socket.write(`HTTP/1.1 200 OK\r\n${headers}\r\n\r\n`)
+      socket.write(payload)
+      // The payload fills the response body, so this arrives while paused.
+      setTimeout(() => socket.write(payload.subarray(0, 32 * 1024)), 25)
+    }, (t, payload, body, err) => {
+      t.ifError(err)
+      t.strictEqual(body.length, 96 * 1024)
+    })
+    await t.completed
+  })
+}
+
+for (const encrypted of [false, true]) {
+  test(`connection reset delivers every buffered chunk once the handler stops pausing (encrypted: ${encrypted})`, async () => {
+    const socket = new Duplex({
+      read () {},
+      write (chunk, encoding, callback) {
+        callback()
+        this.push('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n0')
+      }
+    })
+    socket.encrypted = encrypted
+    const client = new Client('http://localhost', {
+      connect (opts, callback) { process.nextTick(callback, null, socket) }
+    })
+    after(() => client.destroy())
+
+    let body = ''
+    await new Promise((resolve, reject) => {
+      client.dispatch({ path: '/', method: 'GET' }, {
+        onConnect () {},
+        onHeaders () { return true },
+        onData (chunk) {
+          body += chunk
+          if (body !== '0') {
+            return true
+          }
+          process.nextTick(() => {
+            socket.push('1')
+            socket.push('2')
+            socket.push('3')
+            socket.destroy(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET', syscall: 'read' }))
+          })
+          return false
+        },
+        onComplete: resolve,
+        onError: reject
+      })
+    })
+    assert.strictEqual(body, '0123')
+  })
+}
+
+// A write error leaves bytes unread in the kernel while the response is paused, so
+// it can only be completed when its framing shows that nothing is missing.
+for (const code of ['EPIPE', 'ECONNRESET']) {
+  for (const [name, head, rest, completes] of [
+    ['a Content-Length body', 'Content-Length: 4\r\nConnection: close\r\n\r\n0', ['1', '23'], true],
+    ['a chunked body', 'Transfer-Encoding: chunked\r\n\r\n1\r\n0\r\n', ['3\r\n123\r\n', '0\r\n\r\n'], true],
+    ['a truncated Content-Length body', 'Content-Length: 5\r\nConnection: close\r\n\r\n0', ['1', '23'], false],
+    ['a truncated chunked body', 'Transfer-Encoding: chunked\r\n\r\n1\r\n0\r\n', ['3\r\n123\r\n'], false],
+    ['a body that ends with the connection', 'Connection: close\r\n\r\n0', ['1', '23'], false]
+  ]) {
+    test(`${code} write error ${completes ? 'completes' : 'fails'} a response paused by backpressure with ${name}`, async () => {
+      const socket = new Duplex({
+        read () {},
+        write (chunk, encoding, callback) {
+          callback()
+          this.push(`HTTP/1.1 200 OK\r\n${head}`)
+        }
+      })
+      const client = new Client('http://localhost', {
+        connect (opts, callback) { process.nextTick(callback, null, socket) }
+      })
+      after(() => client.destroy())
+
+      let body = ''
+      const response = new Promise((resolve, reject) => {
+        client.dispatch({ path: '/', method: 'GET' }, {
+          onConnect () {},
+          onHeaders () { return true },
+          onData (chunk) {
+            if (body === '') {
+              process.nextTick(() => {
+                for (const chunk of rest) {
+                  socket.push(chunk)
+                }
+                socket.destroy(Object.assign(new Error(`write ${code}`), { code, syscall: 'write' }))
+              })
+            }
+            body += chunk
+            return false
+          },
+          onComplete: resolve,
+          onError: reject
+        })
+      })
+      if (completes) {
+        await response
+        assert.strictEqual(body, '0123')
+      } else {
+        await assert.rejects(response)
+      }
+    })
+  }
+}
 
 test('connection reset errors on a truncated keep-alive Content-Length response paused by backpressure', async (t) => {
   t = tspl(t, { plan: 3 })
