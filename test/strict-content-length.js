@@ -126,3 +126,30 @@ for (const method of ['PUT', 'DELETE']) {
     })
   }
 }
+
+// Only the dispatcher can release this body: a plain dispatch() has no API layer
+// that destroys it.
+for (const name of ['open stream', 'ended stream']) {
+  test(`dispatch destroys an empty ${name} body that declared a length`, { timeout: 10000 }, async (t) => {
+    const server = createServer((req, res) => res.end())
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => server.close())
+    const client = new Client(`http://127.0.0.1:${server.address().port}`)
+    t.after(() => client.destroy())
+
+    const body = emptyBodies[name]()
+    const closed = once(body, 'close').catch(() => {})
+    await assert.rejects(new Promise((resolve, reject) => {
+      client.dispatch({ path: '/', method: 'PUT', headers: { 'content-length': 5 }, body }, {
+        onConnect () {},
+        onHeaders () { return true },
+        onData () { return true },
+        onComplete: resolve,
+        onError: reject
+      })
+    }), errors.RequestContentLengthMismatchError)
+    await closed
+    assert.equal(body.destroyed, true)
+  })
+}
