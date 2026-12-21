@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict')
 const { once } = require('node:events')
 const { createServer } = require('node:http')
-const { Readable } = require('node:stream')
+const { PassThrough, Readable } = require('node:stream')
 const { test } = require('node:test')
 const { Agent, Client, Pool, errors } = require('..')
 
@@ -66,6 +66,63 @@ for (const Dispatcher of [Client, Pool, Agent]) {
       }
 
       assert.equal(emitWarning.mock.callCount(), 0)
+    })
+  }
+}
+
+const emptyBodies = {
+  null: () => null,
+  string: () => '',
+  buffer: () => Buffer.alloc(0),
+  blob: () => new Blob([]),
+  iterable: () => [],
+  asyncIterable: () => (async function * () {})(),
+  'open stream': () => {
+    const body = new PassThrough()
+    setImmediate(() => body.end())
+    return body
+  },
+  'ended stream': () => new PassThrough().end(),
+  'closed stream': async () => {
+    const body = new PassThrough().destroy()
+    await once(body, 'close')
+    return body
+  }
+}
+
+for (const method of ['PUT', 'DELETE']) {
+  for (const [name, createBody] of Object.entries(emptyBodies)) {
+    test(`${method} sends nothing for an empty ${name} body that declared a length`, { timeout: 10000 }, async (t) => {
+      const requests = []
+      const connections = []
+      const server = createServer((req, res) => {
+        requests.push(req.headers['content-length'])
+        req.resume()
+        res.end('ok')
+      })
+      server.on('connection', (socket) => connections.push(once(socket, 'close')))
+      server.listen(0, '127.0.0.1')
+      await once(server, 'listening')
+      t.after(() => server.close())
+      const origin = `http://127.0.0.1:${server.address().port}`
+
+      const client = new Client(origin)
+      t.after(() => client.destroy())
+      await assert.rejects(
+        client.request({ path: '/', method, headers: { 'content-length': 5 }, body: await createBody() }),
+        errors.RequestContentLengthMismatchError
+      )
+      // The server has handled whatever was sent once its sockets closed.
+      await client.destroy()
+      await Promise.all(connections)
+      assert.deepEqual(requests, [])
+
+      const next = new Client(origin)
+      t.after(() => next.destroy())
+      const { statusCode, body } = await next.request({ path: '/', method, headers: { 'content-length': 0 }, body: await createBody() })
+      assert.equal(statusCode, 200)
+      assert.equal(await body.text(), 'ok')
+      assert.deepEqual(requests, [method === 'PUT' ? '0' : undefined])
     })
   }
 }

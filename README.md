@@ -94,7 +94,9 @@ created. It has nothing left to read, so:
   methods may omit that header. This includes a stream destroyed without an
   error before it ended
   (`body.readableEnded === false`), such as one whose reader was cancelled
-  midway: the incomplete upload is not detected.
+  midway: the incomplete upload is not detected. If the request declares a
+  non-zero `content-length`, it fails with `RequestContentLengthMismatchError`
+  instead, and nothing is sent.
 
 If an upload stream emits an error while queued in a Client or Pool,
 the request fails with that error immediately, even while a preceding
