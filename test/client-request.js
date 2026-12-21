@@ -2,6 +2,7 @@
 
 'use strict'
 
+const assert = require('node:assert')
 const { tspl } = require('@matteo.collina/tspl')
 const { test, after, describe, before } = require('node:test')
 const { Client, errors } = require('..')
@@ -879,6 +880,30 @@ test('request post body Buffer from buffer', async (t) => {
   })
 
   await t.completed
+})
+
+test('request post body of an ended stream with an encoding', async (t) => {
+  const server = createServer(async (req, res) => {
+    res.end(Buffer.concat(await req.toArray()))
+  })
+  after(() => server.close())
+  server.listen(0, '127.0.0.1')
+  await EE.once(server, 'listening')
+
+  const client = new Client(`http://127.0.0.1:${server.address().port}`)
+  after(() => client.destroy())
+
+  // The stream buffers strings, whose length is not the number of bytes sent.
+  const text = 'h\u00e9llo \u20ac'
+  for (const encoding of ['utf8', 'latin1', 'hex']) {
+    for (const headers of [{}, { 'content-length': `${Buffer.byteLength(Buffer.from(text).toString(encoding))}` }]) {
+      const body = new Readable({ encoding, read () {} })
+      body.push(Buffer.from(text))
+      body.push(null)
+      const { body: res } = await client.request({ path: '/', method: 'POST', headers, body })
+      assert.strictEqual(await res.text(), Buffer.from(text).toString(encoding))
+    }
+  }
 })
 
 test('request post body Uint8Array', async (t) => {
