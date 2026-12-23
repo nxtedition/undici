@@ -82,6 +82,11 @@ fails the request with that error. A response can start before
 from a hook interrupts a graceful close and fails outstanding requests with
 that error.
 
+An upgrade or `CONNECT` can hand the socket to `onUpgrade()` while the upload
+is still in progress. Let the upload finish before writing to the socket.
+If the upload fails after handoff, the socket closes with the upload error.
+The request has already completed, so the handler gets no `onError()` call.
+
 ## Early responses to uploads
 
 A server can answer before it has read the whole upload and then close the
