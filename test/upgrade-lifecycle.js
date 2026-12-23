@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict')
 const { once } = require('node:events')
 const net = require('node:net')
-const { PassThrough } = require('node:stream')
+const { Duplex, PassThrough } = require('node:stream')
 const { test } = require('node:test')
 const { Client } = require('..')
 const Request = require('../lib/core/request')
@@ -182,6 +182,53 @@ test('a body still being sent when the upgrade arrives is sent in full', { timeo
   assert.equal(body.errored, null)
   assert.match(Buffer.concat(received).toString(), /\r\n\r\n3\r\none\r\n3\r\ntwo\r\n0\r\n\r\n$/)
 })
+
+for (const scheduled of [false, true]) {
+  test(`closing an upgraded socket releases a body still being sent (scheduler: ${scheduled})`, { timeout: 5000 }, async (t) => {
+    // Accepts the upgrade on the first write, which it never completes, so the
+    // upload waits for a drain that doesn't come.
+    const socket = new Duplex({
+      read () {},
+      write () {
+        this.push('HTTP/1.1 101 Switching Protocols\r\nUpgrade: test\r\nConnection: Upgrade\r\n\r\n')
+      }
+    })
+    const client = new Client('http://localhost', {
+      connect (opts, callback) { process.nextTick(callback, null, socket) }
+    })
+    t.after(() => client.destroy())
+
+    let slots = 0
+    const scheduler = {
+      acquire (callback) {
+        slots++
+        callback()
+      },
+      release () { slots-- }
+    }
+    const body = new PassThrough()
+    t.after(() => body.destroy())
+    body.write(Buffer.alloc(64 * 1024))
+
+    await new Promise((resolve, reject) => {
+      client.dispatch({ method: 'POST', path: '/', upgrade: 'test', body, scheduler: scheduled ? scheduler : null }, {
+        onConnect () {},
+        onUpgrade: resolve,
+        onError: reject
+      })
+    })
+    assert.equal(socket.writableNeedDrain, true)
+    assert.equal(body.isPaused(), true)
+    assert.equal(slots, scheduled ? 1 : 0)
+
+    const failed = once(body, 'error')
+    socket.destroy()
+    const [err] = await failed
+    assert.equal(err.code, 'UND_ERR_SOCKET')
+    assert.equal(body.destroyed, true)
+    assert.equal(slots, 0)
+  })
+}
 
 test('an aborted upgrade remains an error terminal', (t) => {
   const body = new PassThrough({ autoDestroy: false })
