@@ -1599,6 +1599,8 @@ for (const code of ['EPIPE', 'ECONNRESET']) {
   for (const [name, head, rest, completes] of [
     ['a Content-Length body', 'Content-Length: 4\r\nConnection: close\r\n\r\n0', ['1', '23'], true],
     ['a chunked body', 'Transfer-Encoding: chunked\r\n\r\n1\r\n0\r\n', ['3\r\n123\r\n', '0\r\n\r\n'], true],
+    ['a chunked body with Connection: close', 'Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n1\r\n0\r\n', ['3\r\n123\r\n', '0\r\n\r\n'], true],
+    ['a truncated chunked body with Connection: close', 'Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n1\r\n0\r\n', ['3\r\n123\r\n'], false],
     ['a truncated Content-Length body', 'Content-Length: 5\r\nConnection: close\r\n\r\n0', ['1', '23'], false],
     ['a truncated chunked body', 'Transfer-Encoding: chunked\r\n\r\n1\r\n0\r\n', ['3\r\n123\r\n'], false],
     ['a body that ends with the connection', 'Connection: close\r\n\r\n0', ['1', '23'], false]

@@ -87,9 +87,9 @@ that error.
 A server can answer before it has read the whole upload and then close the
 connection, which fails the client's next write. A response with a
 `content-length` or chunked encoding still completes if all of it was received,
-except a chunked one with `connection: close` that its consumer had paused.
-One with neither ends when the connection closes, so nothing shows whether the
-rest was lost: it fails with the write error, such as `ECONNRESET` or `EPIPE`.
+even if the consumer paused it and the server sent `connection: close`.
+If the connection closing marks the end of the body, the client cannot tell
+whether any bytes were lost and reports the write error (`ECONNRESET` or `EPIPE`).
 Its status, headers and the start of its body may already have been delivered.
 
 ## Closed stream bodies
