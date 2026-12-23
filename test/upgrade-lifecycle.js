@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict')
 const { once } = require('node:events')
 const net = require('node:net')
-const { Duplex, PassThrough } = require('node:stream')
+const { Duplex, PassThrough, Readable } = require('node:stream')
 const { test } = require('node:test')
 const { Client } = require('..')
 const Request = require('../lib/core/request')
@@ -182,6 +182,43 @@ test('a body still being sent when the upgrade arrives is sent in full', { timeo
   assert.equal(body.errored, null)
   assert.match(Buffer.concat(received).toString(), /\r\n\r\n3\r\none\r\n3\r\ntwo\r\n0\r\n\r\n$/)
 })
+
+// A peer that accepted the upgrade still needs the rest of the HTTP body.
+for (const kind of ['stream', 'iterable']) {
+  test(`a failed ${kind} upload closes the upgraded socket`, { timeout: 5000 }, async (t) => {
+    const socket = new Duplex({
+      read () {},
+      write (chunk, encoding, callback) {
+        callback()
+        this.push('HTTP/1.1 101 Switching Protocols\r\nUpgrade: test\r\nConnection: Upgrade\r\n\r\n')
+      }
+    })
+    t.after(() => socket.destroy())
+    const client = new Client('http://localhost', {
+      connect (opts, callback) { process.nextTick(callback, null, socket) }
+    })
+    t.after(() => client.destroy())
+
+    const failure = new Error('upload failed')
+    const { promise: upgraded, resolve: onUpgrade } = Promise.withResolvers()
+    async function * upload () {
+      yield 'one'
+      await upgraded
+      throw failure
+    }
+    const body = kind === 'stream' ? Readable.from(upload()) : upload()
+    const errors = []
+    const closed = new Promise(resolve => socket.once('close', resolve))
+    client.dispatch({ method: 'POST', path: '/', upgrade: 'test', body }, {
+      onConnect () {},
+      onUpgrade,
+      onError (err) { errors.push(err) }
+    })
+    await closed
+    assert.equal(socket.errored, failure)
+    assert.deepEqual(errors, [])
+  })
+}
 
 for (const scheduled of [false, true]) {
   test(`closing an upgraded socket releases a body still being sent (scheduler: ${scheduled})`, { timeout: 5000 }, async (t) => {
