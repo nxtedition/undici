@@ -82,6 +82,16 @@ fails the request with that error. A response can start before
 from a hook interrupts a graceful close and fails outstanding requests with
 that error.
 
+## Early responses to uploads
+
+A server can answer before it has read the whole upload and then close the
+connection, which fails the client's next write. A response with a
+`content-length` or chunked encoding still completes if all of it was received,
+except a chunked one with `connection: close` that its consumer had paused.
+One with neither ends when the connection closes, so nothing shows whether the
+rest was lost: it fails with the write error, such as `ECONNRESET` or `EPIPE`.
+Its status, headers and the start of its body may already have been delivered.
+
 ## Closed stream bodies
 
 A stream passed as a request `body` may already be closed when the request is

@@ -1647,6 +1647,49 @@ for (const code of ['EPIPE', 'ECONNRESET']) {
   }
 }
 
+// The same goes for a response that isn't paused. A failed read has nothing left
+// to deliver, so a reset can still end the response.
+for (const [syscall, code, completes] of [
+  ['write', 'EPIPE', false],
+  ['write', 'ECONNRESET', false],
+  ['read', 'ECONNRESET', true]
+]) {
+  test(`${syscall} ${code} ${completes ? 'completes' : 'fails'} a response that ends with the connection`, async () => {
+    const socket = new Duplex({
+      read () {},
+      write (chunk, encoding, callback) {
+        callback()
+        this.push('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n0123')
+      }
+    })
+    const client = new Client('http://localhost', {
+      connect (opts, callback) { process.nextTick(callback, null, socket) }
+    })
+    after(() => client.destroy())
+
+    let body = ''
+    const response = new Promise((resolve, reject) => {
+      client.dispatch({ path: '/', method: 'GET' }, {
+        onConnect () {},
+        onHeaders () { return true },
+        onData (chunk) {
+          body += chunk
+          process.nextTick(() => socket.destroy(Object.assign(new Error(`${syscall} ${code}`), { code, syscall })))
+          return true
+        },
+        onComplete: resolve,
+        onError: reject
+      })
+    })
+    if (completes) {
+      await response
+    } else {
+      await assert.rejects(response, { code })
+    }
+    assert.strictEqual(body, '0123')
+  })
+}
+
 test('connection reset errors on a truncated keep-alive Content-Length response paused by backpressure', async (t) => {
   t = tspl(t, { plan: 3 })
   pausedAtReset(t, (socket, payload) => {
