@@ -93,6 +93,19 @@ If a response completes while the client is still writing the upload or the
 socket has bytes queued, the client closes that connection. The next request
 uses a new connection, even if the server advertised keep-alive.
 
+A stream or iterable body counts as being written until it ends. With a
+declared `content-length`, the server has a complete request once that many
+bytes are sent, and its response can complete before a body that signals its
+end later. Then:
+
+- The request succeeds with that response and the connection is closed, as
+  above. A stream body is destroyed without an error and without emitting
+  `'end'`; an async iterable is closed when it yields its next value.
+- Bytes the body still holds beyond the declared length go unnoticed. Had
+  they been delivered before the response completed, the request would have
+  failed with `RequestContentLengthMismatchError`, even though the server may
+  already have acted on the complete request it received.
+
 A server can answer before it has read the whole upload and then close the
 connection, which fails the client's next write. A response with a
 `content-length` or chunked encoding still completes if all of it was received,
