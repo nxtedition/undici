@@ -31,6 +31,8 @@ for (const [name, makeBody] of Object.entries(bodies)) {
     const server = net.createServer((socket) => {
       connections++
       socket.on('error', () => {})
+      // A paused socket never sees the client close the connection.
+      t.after(() => socket.destroy())
       socket.once('data', (head) => {
         if (head.toString('latin1').startsWith('PUT')) {
           // Answer before the body has arrived, keep the connection and never
