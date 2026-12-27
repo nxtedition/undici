@@ -72,3 +72,36 @@ test('a connection starts the count of failed connect attempts again', async (t)
     await once(client, 'disconnect')
   }
 })
+
+test('a certificate name error starts the count of failed connect attempts again', async (t) => {
+  const server = createServer((req, res) => res.end('ok'))
+  t.after(() => server.close())
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+
+  // Two failures and the certificate error that fails the first request, then
+  // one failure and a connection for the second.
+  let attempts = 0
+  const client = new Client(`http://127.0.0.1:${server.address().port}`, {
+    connect (opts, callback) {
+      if (++attempts === 3) {
+        setImmediate(callback, Object.assign(new Error('synthetic'), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' }))
+      } else if (attempts === 5) {
+        const socket = net.connect({ host: opts.hostname, port: Number(opts.port) })
+        socket.once('error', callback)
+        socket.once('connect', () => callback(null, socket))
+      } else {
+        setImmediate(callback, new errors.SocketError('synthetic'))
+      }
+    }
+  })
+  t.after(() => client.destroy())
+
+  await assert.rejects(client.request({ path: '/', method: 'GET' }), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' })
+  assert.strictEqual(attempts, 3)
+
+  const { statusCode, body } = await client.request({ path: '/', method: 'GET' })
+  assert.strictEqual(statusCode, 200)
+  assert.strictEqual(await body.text(), 'ok')
+  assert.strictEqual(attempts, 5)
+})
