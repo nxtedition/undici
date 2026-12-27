@@ -49,7 +49,11 @@ for (const [name, makeBody] of Object.entries(bodies)) {
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
 
-    const client = new Client(`http://127.0.0.1:${server.address().port}`, { headersTimeout: 500 })
+    const client = new Client(`http://127.0.0.1:${server.address().port}`, {
+      headersTimeout: 500,
+      // The socket can still have bytes queued even when write() returned true.
+      connect: name === 'string' ? { highWaterMark: 2 * SIZE } : undefined
+    })
     t.after(() => client.destroy())
 
     const upload = await client.request({ path: '/', method: 'PUT', ...makeBody() })
