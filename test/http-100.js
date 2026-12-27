@@ -184,6 +184,41 @@ test('error 101 upgrade', async (t) => {
   await t.completed
 })
 
+test('error 101 without upgrade headers', async (t) => {
+  t = tspl(t, { plan: 4 })
+
+  const server = net.createServer((socket) => {
+    socket.on('error', () => {})
+    socket.once('data', () => socket.write('HTTP/1.1 101 Switching Protocols\r\n\r\n'))
+  })
+  after(() => server.close())
+  server.listen(0)
+
+  await once(server, 'listening')
+  const client = new Client(`http://localhost:${server.address().port}`)
+  after(() => client.destroy())
+
+  // With and without asking for an upgrade: the response is not one.
+  for (const upgrade of [undefined, 'example/1']) {
+    const err = await new Promise((resolve) => {
+      client.dispatch({ path: '/', method: 'GET', upgrade }, {
+        onConnect () {},
+        onHeaders () {},
+        onData () {},
+        onComplete () {},
+        onUpgrade () {
+          resolve(new Error('upgraded'))
+        },
+        onError: resolve
+      })
+    })
+    t.strictEqual(err.code, 'UND_ERR_SOCKET')
+    t.strictEqual(err.message, 'bad upgrade')
+  }
+
+  await t.completed
+})
+
 test('1xx response without timeouts', async t => {
   t = tspl(t, { plan: 2 })
 
