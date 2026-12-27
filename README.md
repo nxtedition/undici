@@ -164,9 +164,10 @@ up is reported, and a custom `connect` function can report a failure the same
 way. After three such failures in a row, the waiting requests fail with the
 last error. Any other connect error fails them at the first attempt.
 
-A connection that ends, for any reason, before the next waiting request was sent
-on it counts as such a failure too: the client reconnects for that request, and
-gives up after the third in a row.
+A connection that is lost, for any reason, before the next waiting request was
+sent on it counts as such a failure too: the client reconnects for that request,
+and gives up after the third in a row. A connection that the client closes
+itself, for example to connect with another TLS server name, does not count.
 
 ## Scheduled socket I/O
 

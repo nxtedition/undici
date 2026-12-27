@@ -177,3 +177,42 @@ test('a request that was not sent survives a TLS error on the connection', async
   assert.strictEqual(await body.text(), '/second')
   assert.strictEqual(connections, 2)
 })
+
+test('another server name starts the count of failed connect attempts again', async (t) => {
+  const server = createServer((req, res) => res.end(req.url))
+  t.after(() => server.close())
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+
+  const ac = new AbortController()
+  const names = []
+  let second
+  const client = new Client(`https://127.0.0.1:${server.address().port}`, {
+    // Returns no socket, so the client cannot cancel an attempt.
+    connect (opts, callback) {
+      names.push(opts.servername)
+      if (names.length === 3) {
+        // Only a request for another name is left when this attempt connects,
+        // so the client closes the connection.
+        ac.abort()
+        second = client.request({ path: '/second', method: 'GET', servername: 'b.test' })
+      } else if (names.length !== 6) {
+        setImmediate(callback, new errors.SocketError('synthetic'))
+        return
+      }
+      const socket = net.connect({ host: opts.hostname, port: Number(opts.port) })
+      socket.once('error', callback)
+      socket.once('connect', () => callback(null, socket))
+    }
+  })
+  t.after(() => client.destroy())
+
+  await assert.rejects(
+    client.request({ path: '/first', method: 'GET', servername: 'a.test', signal: ac.signal }),
+    { name: 'AbortError' }
+  )
+  const { statusCode, body } = await second
+  assert.strictEqual(statusCode, 200)
+  assert.strictEqual(await body.text(), '/second')
+  assert.deepStrictEqual(names, ['a.test', 'a.test', 'a.test', 'b.test', 'b.test', 'b.test'])
+})
