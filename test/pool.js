@@ -172,6 +172,39 @@ test('close() settles when destroy() is called while a request is queued', async
   await t.completed
 })
 
+test('a handler without onError is rejected before a busy pool can queue it', async (t) => {
+  let release
+  const server = createServer((req, res) => {
+    release = () => res.end('ok')
+    server.emit('held')
+  })
+  after(() => server.close())
+
+  server.listen(0)
+  await EventEmitter.once(server, 'listening')
+
+  const pool = new Pool(`http://localhost:${server.address().port}`, { connections: 1 })
+  after(() => pool.destroy())
+
+  const first = pool.request({ path: '/', method: 'GET' })
+  await EventEmitter.once(server, 'held')
+
+  // Queued, it would only fail when a client takes it, with nothing to report to.
+  const handler = { onConnect () {}, onHeaders () {}, onData () {}, onComplete () {} }
+  assert.throws(() => pool.dispatch({ path: '/', method: 'GET' }, handler), {
+    name: 'InvalidArgumentError',
+    message: 'invalid onError method'
+  })
+
+  release()
+  assert.strictEqual(await (await first).body.text(), 'ok')
+
+  const second = pool.request({ path: '/', method: 'GET' })
+  await EventEmitter.once(server, 'held')
+  release()
+  assert.strictEqual(await (await second).body.text(), 'ok')
+})
+
 test('connect/disconnect event(s)', async (t) => {
   const clients = 2
 
