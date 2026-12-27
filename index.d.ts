@@ -169,14 +169,16 @@ export namespace Dispatcher {
      * The time, in milliseconds, allowed to receive complete response headers.
      * Use `0` to disable it. HTTP/1.1 parser timeouts use lower-overhead fast
      * timers with a target resolution around 500 ms, so the timeout can expire
-     * about 500 ms before or after this time.
+     * about 500 ms before or after this time; a time below 500 ms expires
+     * after 500 to 1000 ms.
      */
     headersTimeout?: number | null | undefined
     /**
      * The time, in milliseconds, allowed between response body chunks. Use `0`
      * to disable it. HTTP/1.1 parser timeouts use lower-overhead fast timers
      * with a target resolution around 500 ms, so the timeout can expire about
-     * 500 ms before or after this time.
+     * 500 ms before or after this time; a time below 500 ms expires after 500
+     * to 1000 ms.
      */
     bodyTimeout?: number | null | undefined
     reset?: boolean | null | undefined
@@ -257,7 +259,8 @@ export namespace Client {
      * The time, in milliseconds, allowed to receive complete response headers.
      * Use `0` to disable it. Defaults to 300 seconds. HTTP/1.1 parser timeouts
      * use lower-overhead fast timers with a target resolution around 500 ms, so
-     * the timeout can expire about 500 ms before or after this time.
+     * the timeout can expire about 500 ms before or after this time; a time
+     * below 500 ms expires after 500 to 1000 ms.
      */
     headersTimeout?: number
     /**
@@ -270,7 +273,8 @@ export namespace Client {
      * The time, in milliseconds, allowed between response body chunks. Use `0`
      * to disable it. Defaults to 300 seconds. HTTP/1.1 parser timeouts use
      * lower-overhead fast timers with a target resolution around 500 ms, so the
-     * timeout can expire about 500 ms before or after this time.
+     * timeout can expire about 500 ms before or after this time; a time below
+     * 500 ms expires after 500 to 1000 ms.
      */
     bodyTimeout?: number
     keepAliveTimeout?: number
