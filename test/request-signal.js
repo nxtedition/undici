@@ -5,7 +5,7 @@ const { createServer } = require('node:http')
 const assert = require('node:assert/strict')
 const { test, after } = require('node:test')
 const { tspl } = require('@matteo.collina/tspl')
-const { Client, request } = require('..')
+const { Client, Dispatcher, request } = require('..')
 
 test('pre abort signal w/ reason', async (t) => {
   t = tspl(t, { plan: 1 })
@@ -209,4 +209,44 @@ test('an unread empty response releases the signal, a buffered one keeps it', as
   await t.rejects(body.text(), reason)
   t.equal(getEventListeners(ac.signal, 'abort').length, 0)
   await t.completed
+})
+
+test('a dispatcher that throws settles the request once and releases the signal', async () => {
+  class ThrowingDispatcher extends Dispatcher {
+    dispatch () {
+      throw new Error('dispatch failed')
+    }
+  }
+
+  const ac = new AbortController()
+  const calls = []
+  request('http://localhost', { dispatcher: new ThrowingDispatcher(), signal: ac.signal, opaque: 'opaque' }, (err, data) => {
+    calls.push([err.message, data.opaque])
+  })
+  await new Promise(resolve => setImmediate(resolve))
+
+  assert.deepStrictEqual(calls, [['dispatch failed', 'opaque']])
+  assert.strictEqual(getEventListeners(ac.signal, 'abort').length, 0)
+
+  ac.abort()
+  await new Promise(resolve => setImmediate(resolve))
+
+  assert.deepStrictEqual(calls, [['dispatch failed', 'opaque']])
+})
+
+test('a dispatcher that reports an error and then throws settles the request once', async () => {
+  class ThrowingDispatcher extends Dispatcher {
+    dispatch (opts, handler) {
+      handler.onError(new Error('reported'))
+      throw new Error('thrown')
+    }
+  }
+
+  const calls = []
+  request('http://localhost', { dispatcher: new ThrowingDispatcher() }, (err) => {
+    calls.push(err.message)
+  })
+  await new Promise(resolve => setImmediate(resolve))
+
+  assert.deepStrictEqual(calls, ['reported'])
 })
