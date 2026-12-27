@@ -401,6 +401,32 @@ test('connection close', async (t) => {
   await t.completed
 })
 
+test('a queued request does not reuse a connection that the server closed with its response', async (t) => {
+  // No Connection: close, and the FIN follows the response in the same write.
+  let connections = 0
+  const server = createServer((socket) => {
+    connections++
+    socket.on('error', () => {})
+    socket.once('data', () => socket.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok'))
+  })
+  t.after(() => server.close())
+
+  server.listen(0)
+
+  await once(server, 'listening')
+  const client = new Client(`http://localhost:${server.address().port}`)
+  t.after(() => client.close())
+
+  // All four wait on the client; each is sent once the one before it is done.
+  const bodies = await Promise.all(Array.from({ length: 4 }, async () => {
+    const { body } = await client.request({ path: '/', method: 'GET' })
+    return body.text()
+  }))
+
+  assert.deepStrictEqual(bodies, ['ok', 'ok', 'ok', 'ok'])
+  assert.strictEqual(connections, 4)
+})
+
 test('Disable keep alive', async (t) => {
   t = tspl(t, { plan: 7 })
 
