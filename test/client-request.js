@@ -202,6 +202,32 @@ test('request hwm', async (t) => {
   await t.completed
 })
 
+test('request rejects an invalid hwm before it is sent', async (t) => {
+  t = tspl(t, { plan: 8 })
+  let requests = 0
+  const server = createServer((req, res) => {
+    requests++
+    res.end('hello')
+  })
+  after(() => server.close())
+
+  server.listen(0)
+  await EE.once(server, 'listening')
+
+  const client = new Client(`http://localhost:${server.address().port}`)
+  after(() => client.destroy())
+
+  // A stream.Readable only accepts a non-negative integer.
+  for (const highWaterMark of [1.5, -1, NaN, Infinity, '1000']) {
+    await t.rejects(client.request({ path: '/', method: 'GET', highWaterMark }), errors.InvalidArgumentError)
+  }
+  t.strictEqual(requests, 0)
+
+  const { body } = await client.request({ path: '/', method: 'GET', highWaterMark: 0 })
+  t.strictEqual(body.readableHighWaterMark, 0)
+  t.strictEqual(await body.text(), 'hello')
+})
+
 test('request abort before headers', async (t) => {
   t = tspl(t, { plan: 6 })
 
