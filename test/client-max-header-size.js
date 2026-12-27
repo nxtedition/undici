@@ -88,6 +88,16 @@ const cases = [
     // The header section counts 'OK' + 'transfer-encoding' + 'chunked' = 26,
     // the trailer section 'x-t' + 40 bytes of value = 43.
     size: 3 + 40
+  },
+  {
+    name: 'trailers of a response that closes the connection are counted',
+    response:
+      'HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n' +
+      '2\r\nhi\r\n0\r\n' +
+      `X-T: ${'v'.repeat(40)}\r\n\r\n`,
+    // The header section counts 'OK' + 'connection' + 'close' +
+    // 'transfer-encoding' + 'chunked' = 41, the trailer section 43.
+    size: 3 + 40
   }
 ]
 
