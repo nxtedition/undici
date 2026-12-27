@@ -2436,28 +2436,27 @@ test('a synchronous iterator of large chunks yields to the event loop', async (t
   })
   after(() => client.destroy())
 
-  let turns = 0
-  let immediate = setImmediate(function turn () {
-    turns++
-    immediate = setImmediate(turn)
-  })
-  after(() => clearImmediate(immediate))
-
   // More than the socket's high water mark: every write asks for 'drain',
   // which then follows in the same tick.
   const chunk = Buffer.alloc(1024 * 1024)
-  const uploaded = Promise.withResolvers()
+  const controller = new AbortController()
+  const closed = Promise.withResolvers()
   const body = (function * () {
-    const start = turns
-    for (let n = 0; n < 4096; n++) {
-      yield chunk
+    let pulls = 0
+    try {
+      setImmediate(() => controller.abort())
+      while (pulls < 4096) {
+        pulls++
+        yield chunk
+      }
+    } finally {
+      closed.resolve(pulls)
     }
-    uploaded.resolve(turns - start)
   })()
 
-  client.request({ path: '/', method: 'POST', body }).catch(() => {})
-
-  assert.ok(await uploaded.promise > 0)
+  await assert.rejects(client.request({ path: '/', method: 'POST', body, signal: controller.signal }), { name: 'AbortError' })
+  // The abort runs on the first yield. Asking for another chunk could block forever.
+  assert.strictEqual(await closed.promise, 1024)
 })
 
 test('async iterator early return closes early', async (t) => {
