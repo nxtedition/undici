@@ -250,3 +250,29 @@ test('a dispatcher that reports an error and then throws settles the request onc
 
   assert.deepStrictEqual(calls, ['reported'])
 })
+
+for (const complete of [false, true]) {
+  test(`dispatch throwing after headers only fails an unfinished body (complete=${complete})`, async () => {
+    const error = new Error('after headers')
+    class ThrowingDispatcher extends Dispatcher {
+      dispatch (opts, handler) {
+        handler.onConnect(() => {})
+        handler.onHeaders(200, {}, () => {})
+        handler.onData(Buffer.from('ok'))
+        if (complete) handler.onComplete({})
+        throw error
+      }
+    }
+
+    const ac = new AbortController()
+    const { body } = await request('http://localhost', { dispatcher: new ThrowingDispatcher(), signal: ac.signal })
+    if (complete) {
+      const closed = once(body, 'close')
+      assert.strictEqual(await body.text(), 'ok')
+      await closed
+    } else {
+      await assert.rejects(body.text(), error)
+    }
+    assert.strictEqual(getEventListeners(ac.signal, 'abort').length, 0)
+  })
+}
