@@ -211,3 +211,21 @@ cleanup, byte integrity, per-request slot accounting, and a healthy follow-up
 using the same scheduler. They also run as part of the unit suite. Increase
 the sample count with `SCHEDULER_FUZZ_RUNS=1000`; replay a failing seed with
 `SCHEDULER_FUZZ_SEED=<seed>`.
+
+## Timeout accuracy
+
+The connect timeout (`connectTimeout`, or `timeout` under `connect`),
+`headersTimeout` and `bodyTimeout` have no timer of their own. One tick,
+shared by the whole process and 499 ms long, checks them all, which keeps
+setting and resetting them cheap. A timeout expires on a tick, so:
+
+- A timeout of half a second or more expires within about half a second of
+  its value, before or after it. With `headersTimeout: 900`, a response that
+  takes 600 ms can fail with `HeadersTimeoutError`.
+- A shorter timeout expires between half a second and a second after it was
+  set.
+
+Give these timeouts at least half a second more than the longest wait that
+must succeed. A busy event loop delays them further, as it does any timer.
+
+The keep-alive timeout uses a timer of its own and is not affected.
