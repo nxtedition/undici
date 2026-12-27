@@ -7,13 +7,12 @@ upstream v0.0.9 ARM64 image lacks Binaryen 116; silently skipping optimization
 produced different artifacts. A missing or failing optimizer now fails the build.
 
 The generated C and header in `deps/llhttp` come from llhttp
-[`release/v9.4.3`](https://github.com/nodejs/llhttp/tree/0e815792b167a9bd8ace259b95b7da953776c288)
-(commit `0e815792b167a9bd8ace259b95b7da953776c288`), with trailing whitespace
-removed from five generated blank lines. The relaxed header-value WASM SIMD
-range comparisons are patched to use unsigned lanes: the upstream signed
-comparison against `0xff` otherwise makes no progress on valid header bytes.
-The relaxed path also rejects NUL instead of retrying the same invalid byte.
-Keep these patches when regenerating from 9.4.3. Keep the constants in
+[`release/v9.5.0`](https://github.com/nodejs/llhttp/tree/ef74aca5c673d6f682214a63ec9f5d23aff977f4)
+(commit `ef74aca5c673d6f682214a63ec9f5d23aff977f4`), with trailing whitespace
+removed from 147 generated blank lines of `llhttp.c` and a newline added at its
+end. They carry no other patches: 9.5.0 no longer has the relaxed header-value
+scanner that 9.4.3 needed two for. `llhttp_sse42.c` and its rename header are
+part of the release and compile to nothing for WASM. Keep the constants in
 `lib/llhttp/constants.js` in sync with the release when updating the parser.
 
 To check reproducibility, run the build twice and check that the four generated
@@ -26,8 +25,9 @@ npm run build:wasm
 sha256sum -c /tmp/llhttp.sha256
 ```
 
-The same toolchain also reproduces the previously committed llhttp 9.3.1 WASM
-files and JavaScript wrappers byte for byte. Its WASM SHA-256 hashes are:
+The same toolchain also reproduces the previously committed llhttp 9.4.3 and
+9.3.1 WASM files and JavaScript wrappers byte for byte. The WASM SHA-256 hashes
+for 9.3.1 are:
 
 ```text
 ab4573a06c43574936dc98c3943b10a4ee32798e9797329e9f327e5f64115f54  llhttp.wasm
