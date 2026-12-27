@@ -7,7 +7,7 @@ const assert = require('node:assert/strict')
 const { setImmediate: waitImmediate } = require('node:timers/promises')
 const { Client } = require('..')
 const timers = require('../lib/util/timers')
-const { kConnect, kKeepAliveTimeoutValue } = require('../lib/core/symbols')
+const { kConnect, kKeepAliveTimeoutValue, kSocket } = require('../lib/core/symbols')
 const { createServer } = require('node:net')
 const http = require('node:http')
 const FakeTimers = require('@sinonjs/fake-timers')
@@ -425,6 +425,35 @@ test('a queued request does not reuse a connection that the server closed with i
 
   assert.deepStrictEqual(bodies, ['ok', 'ok', 'ok', 'ok'])
   assert.strictEqual(connections, 4)
+})
+
+test('a read error on an idle connection does not fail queued requests', async (t) => {
+  let connections = 0
+  const server = http.createServer((req, res) => res.end('ok'))
+  server.on('connection', () => { connections++ })
+  t.after(() => server.close())
+
+  server.listen(0)
+  await once(server, 'listening')
+
+  const client = new Client(`http://localhost:${server.address().port}`)
+  t.after(() => client.close())
+
+  // The connection fails once the first response is done, as it does when the
+  // peer resets it: nothing is in flight and the other requests were not sent.
+  let first = true
+  const bodies = await Promise.all(Array.from({ length: 3 }, async () => {
+    const { body } = await client.request({ path: '/', method: 'GET' })
+    const text = await body.text()
+    if (first) {
+      first = false
+      client[kSocket].destroy(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET', syscall: 'read' }))
+    }
+    return text
+  }))
+
+  assert.deepStrictEqual(bodies, ['ok', 'ok', 'ok'])
+  assert.strictEqual(connections, 2)
 })
 
 test('Disable keep alive', async (t) => {
