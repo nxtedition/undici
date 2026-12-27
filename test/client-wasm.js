@@ -1,9 +1,27 @@
 'use strict'
 
+const assert = require('node:assert')
 const { tspl } = require('@matteo.collina/tspl')
 const { describe, test } = require('node:test')
 const { execFileSync, spawnSync } = require('node:child_process')
 const { join } = require('node:path')
+
+for (const mode of ['deleted', 'jitless']) {
+  test(`without WebAssembly (${mode}) the import succeeds and requests fail`, (t) => {
+    const result = spawnSync(process.execPath, [
+      ...(mode === 'jitless' ? ['--jitless'] : []),
+      join(__dirname, 'fixtures/wasm-unavailable.js'),
+      mode
+    ], { encoding: 'utf8', timeout: 10000 })
+
+    assert.strictEqual(result.status, 0, result.stderr)
+    if (result.stdout.trim() === 'WebAssembly available') {
+      t.skip('--jitless does not disable WebAssembly in this runtime')
+      return
+    }
+    assert.strictEqual(result.stdout.trim(), 'ok')
+  })
+}
 
 test('rejects unsupported riscv64 runtimes', (t) => {
   t = tspl(t, { plan: 2 })
