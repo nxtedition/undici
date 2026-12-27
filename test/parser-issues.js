@@ -412,3 +412,39 @@ test('llhttp accepts a tab after Connection: close', async (t) => {
   assert.strictEqual(statusCode, 200)
   assert.strictEqual(await body.text(), 'hello')
 })
+
+// llhttp 9.4.3 took `chunked` followed by a tab for another transfer coding and
+// read the body until the connection closed, chunk framing included.
+test('llhttp decodes a chunked response with tabs around the transfer coding', async (t) => {
+  const tracked = createTrackedServer(socket => {
+    socket.on('error', () => {})
+    socket.once('data', () => socket.end('HTTP/1.1 200 OK\r\nTransfer-Encoding:\tchunked\t\r\n\r\n5\r\nhello\r\n0\r\n\r\n'))
+  })
+  t.after(() => tracked[Symbol.asyncDispose]())
+  await listen(tracked.server)
+  const client = new Client(`http://localhost:${tracked.server.address().port}`)
+  t.after(() => client.destroy())
+  const { statusCode, body } = await client.request({ method: 'GET', path: '/' })
+  assert.strictEqual(statusCode, 200)
+  assert.strictEqual(await body.text(), 'hello')
+})
+
+// llhttp 9.4.3 forgot the close directive here and reported keep-alive, so the
+// next request went to a connection that the server was about to close.
+test('llhttp keeps Connection: close when whitespace and another token follow it', async (t) => {
+  let connections = 0
+  const tracked = createTrackedServer(socket => {
+    connections++
+    socket.on('error', () => {})
+    socket.on('data', () => socket.write('HTTP/1.1 200 OK\r\nConnection: close foo\r\nContent-Length: 5\r\n\r\nhello'))
+  })
+  t.after(() => tracked[Symbol.asyncDispose]())
+  await listen(tracked.server)
+  const client = new Client(`http://localhost:${tracked.server.address().port}`)
+  t.after(() => client.destroy())
+  for (let i = 0; i < 2; i++) {
+    const { body } = await client.request({ method: 'GET', path: '/' })
+    assert.strictEqual(await body.text(), 'hello')
+  }
+  assert.strictEqual(connections, 2)
+})
