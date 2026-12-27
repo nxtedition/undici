@@ -89,6 +89,10 @@ The request has already completed, so the handler gets no `onError()` call.
 
 ## Early responses to uploads
 
+If a response completes while the client is still writing the upload or the
+socket has bytes queued, the client closes that connection. The next request
+uses a new connection, even if the server advertised keep-alive.
+
 A server can answer before it has read the whole upload and then close the
 connection, which fails the client's next write. A response with a
 `content-length` or chunked encoding still completes if all of it was received,
