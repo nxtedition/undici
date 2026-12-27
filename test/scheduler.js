@@ -288,6 +288,60 @@ for (const protocol of PROTOCOLS) {
     assertSettled(scheduler)
   })
 
+  for (const [kind, createBody] of Object.entries({
+    stream: bodies.stream,
+    iterable: bodies.iterable,
+    buffer: buffers.buffer,
+    blob: () => new Blob([buffers.buffer()])
+  })) {
+    test(`reuses the connection of a ${kind} body when no slot is free for its last byte (${protocol})`, async (t) => {
+      let connections = 0
+      const client = await startServer(t, protocol, (req, res) => {
+        req.resume().on('end', () => res.end())
+      })
+      client.on('connect', () => connections++)
+
+      for (let i = 0; i < 2; i++) {
+        const scheduler = new TestScheduler()
+        const body = createBody()
+        let sent = 0
+        let ended = false
+        if (kind === 'stream') {
+          body.on('end', () => { ended = true })
+        }
+
+        const { promise, resolve, reject } = Promise.withResolvers()
+        client.dispatch({
+          path: '/',
+          method: 'PUT',
+          headers: { 'content-length': String(TOTAL) },
+          body,
+          scheduler
+        }, {
+          onConnect () {},
+          onRequestData (chunk) {
+            sent += chunk.length
+            if (sent === TOTAL) {
+              // Other requests hold every slot from here on.
+              scheduler.pause()
+            }
+          },
+          onHeaders () {},
+          onData () {},
+          onComplete: resolve,
+          onError: reject
+        })
+        await promise
+
+        assert.strictEqual(sent, TOTAL)
+        assert.strictEqual(ended, kind === 'stream', 'the body was cut off')
+        assertSettled(scheduler)
+      }
+
+      assert.strictEqual(connections, 1)
+    })
+  }
+
   test(`writes a buffer body of at most 64 KiB at once (${protocol})`, async (t) => {
     const { client } = await startUploadServer(t, protocol)
     const scheduler = new TestScheduler()
