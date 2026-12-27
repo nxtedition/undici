@@ -6,6 +6,7 @@ const { once } = require('node:events')
 const { Client } = require('..')
 const { createServer } = require('node:http')
 const { Readable } = require('node:stream')
+const { kParser, kSocket } = require('../lib/core/symbols')
 
 test('request timeout with slow readable body', async (t) => {
   t = tspl(t, { plan: 1 })
@@ -48,6 +49,44 @@ test('request timeout with slow readable body', async (t) => {
     t.ifError(err)
     await response.body.dump()
   })
+
+  await t.completed
+})
+
+test('a request dispatched from onComplete gets its own headers timeout', async (t) => {
+  t = tspl(t, { plan: 1 })
+
+  const server = createServer((req, res) => {
+    if (req.url === '/second') {
+      // The second request has been written, so the parser waits for its headers.
+      const parser = client[kSocket][kParser]
+      armed.resolve([parser.timeout === parser.fastTimeout, parser.fastTimeoutValue])
+    }
+    res.end('ok')
+  })
+  after(() => server.close())
+
+  server.listen(0)
+
+  await once(server, 'listening')
+  const client = new Client(`http://localhost:${server.address().port}`)
+  after(() => client.close())
+
+  const armed = Promise.withResolvers()
+  const handler = (onComplete) => ({
+    onConnect () {},
+    onHeaders () {},
+    onData () {},
+    onComplete,
+    onError: armed.reject
+  })
+
+  client.dispatch({ path: '/first', method: 'GET', headersTimeout: 10e3 }, handler(() => {
+    client.dispatch({ path: '/second', method: 'GET', headersTimeout: 20e3 }, handler(() => {}))
+  }))
+
+  // Its own timeout, not the one of the request it was dispatched from.
+  t.deepStrictEqual(await armed.promise, [true, 20e3])
 
   await t.completed
 })
