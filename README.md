@@ -140,6 +140,13 @@ function can opt into cancellation by returning its connecting `net.Socket` or
 `tls.TLSSocket`. For callback-only connectors and other return values, the
 attempt runs until the callback reports success or failure.
 
+A connect attempt that fails with an error coded `UND_ERR_SOCKET` or
+`UND_ERR_INFO` keeps the requests that wait for the connection, and the client
+tries again at once. That is how a socket that closed while it was being set
+up is reported, and a custom `connect` function can report a failure the same
+way. After three such failures in a row, the waiting requests fail with the
+last error. Any other connect error fails them at the first attempt.
+
 ## Scheduled socket I/O
 
 Servers that don't honor request priority, such as S3, serve every request
