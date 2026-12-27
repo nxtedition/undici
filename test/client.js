@@ -8,7 +8,7 @@ const net = require('node:net')
 const { createServer: createNetServer } = net
 const { Duplex, Readable } = require('node:stream')
 const { test, after } = require('node:test')
-const { Client, errors } = require('..')
+const { Client, errors, buildConnector } = require('..')
 const { kSocket } = require('../lib/core/symbols')
 const { wrapWithAsyncIterable } = require('./utils/async-iterators')
 const EE = require('node:events')
@@ -2413,6 +2413,51 @@ test('regular iterator error from server closes early', async (t) => {
     })
   })
   await t.completed
+})
+
+test('a synchronous iterator of large chunks yields to the event loop', async (t) => {
+  const server = net.createServer((socket) => socket.on('error', () => {}).resume())
+  after(() => server.close())
+  server.listen(0)
+  await EE.once(server, 'listening')
+
+  const connect = buildConnector()
+  const client = new Client(`http://localhost:${server.address().port}`, {
+    connect (opts, callback) {
+      connect(opts, (err, socket) => {
+        if (socket) {
+          // Take every write at once, as the kernel does while the peer keeps up.
+          socket._write = (chunk, encoding, cb) => cb()
+          socket._writev = (chunks, cb) => cb()
+        }
+        callback(err, socket)
+      })
+    }
+  })
+  after(() => client.destroy())
+
+  let turns = 0
+  let immediate = setImmediate(function turn () {
+    turns++
+    immediate = setImmediate(turn)
+  })
+  after(() => clearImmediate(immediate))
+
+  // More than the socket's high water mark: every write asks for 'drain',
+  // which then follows in the same tick.
+  const chunk = Buffer.alloc(1024 * 1024)
+  const uploaded = Promise.withResolvers()
+  const body = (function * () {
+    const start = turns
+    for (let n = 0; n < 4096; n++) {
+      yield chunk
+    }
+    uploaded.resolve(turns - start)
+  })()
+
+  client.request({ path: '/', method: 'POST', body }).catch(() => {})
+
+  assert.ok(await uploaded.promise > 0)
 })
 
 test('async iterator early return closes early', async (t) => {
