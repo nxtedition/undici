@@ -5,7 +5,7 @@ const { createServer } = require('node:http')
 const assert = require('node:assert/strict')
 const { test, after } = require('node:test')
 const { tspl } = require('@matteo.collina/tspl')
-const { Client, request } = require('..')
+const { Client, Dispatcher, request } = require('..')
 
 test('pre abort signal w/ reason', async (t) => {
   t = tspl(t, { plan: 1 })
@@ -210,3 +210,69 @@ test('an unread empty response releases the signal, a buffered one keeps it', as
   t.equal(getEventListeners(ac.signal, 'abort').length, 0)
   await t.completed
 })
+
+test('a dispatcher that throws settles the request once and releases the signal', async () => {
+  class ThrowingDispatcher extends Dispatcher {
+    dispatch () {
+      throw new Error('dispatch failed')
+    }
+  }
+
+  const ac = new AbortController()
+  const calls = []
+  request('http://localhost', { dispatcher: new ThrowingDispatcher(), signal: ac.signal, opaque: 'opaque' }, (err, data) => {
+    calls.push([err.message, data.opaque])
+  })
+  await new Promise(resolve => setImmediate(resolve))
+
+  assert.deepStrictEqual(calls, [['dispatch failed', 'opaque']])
+  assert.strictEqual(getEventListeners(ac.signal, 'abort').length, 0)
+
+  ac.abort()
+  await new Promise(resolve => setImmediate(resolve))
+
+  assert.deepStrictEqual(calls, [['dispatch failed', 'opaque']])
+})
+
+test('a dispatcher that reports an error and then throws settles the request once', async () => {
+  class ThrowingDispatcher extends Dispatcher {
+    dispatch (opts, handler) {
+      handler.onError(new Error('reported'))
+      throw new Error('thrown')
+    }
+  }
+
+  const calls = []
+  request('http://localhost', { dispatcher: new ThrowingDispatcher() }, (err) => {
+    calls.push(err.message)
+  })
+  await new Promise(resolve => setImmediate(resolve))
+
+  assert.deepStrictEqual(calls, ['reported'])
+})
+
+for (const complete of [false, true]) {
+  test(`dispatch throwing after headers only fails an unfinished body (complete=${complete})`, async () => {
+    const error = new Error('after headers')
+    class ThrowingDispatcher extends Dispatcher {
+      dispatch (opts, handler) {
+        handler.onConnect(() => {})
+        handler.onHeaders(200, {}, () => {})
+        handler.onData(Buffer.from('ok'))
+        if (complete) handler.onComplete({})
+        throw error
+      }
+    }
+
+    const ac = new AbortController()
+    const { body } = await request('http://localhost', { dispatcher: new ThrowingDispatcher(), signal: ac.signal })
+    if (complete) {
+      const closed = once(body, 'close')
+      assert.strictEqual(await body.text(), 'ok')
+      await closed
+    } else {
+      await assert.rejects(body.text(), error)
+    }
+    assert.strictEqual(getEventListeners(ac.signal, 'abort').length, 0)
+  })
+}
