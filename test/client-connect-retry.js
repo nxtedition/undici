@@ -6,6 +6,7 @@ const { createServer } = require('node:http')
 const net = require('node:net')
 const { test } = require('node:test')
 const { Client, Pool, errors } = require('..')
+const { kSocket } = require('../lib/core/symbols')
 
 // A connect error with code UND_ERR_SOCKET keeps the requests that wait for
 // the connection, and the client tries again.
@@ -104,4 +105,75 @@ test('a certificate name error starts the count of failed connect attempts again
   assert.strictEqual(statusCode, 200)
   assert.strictEqual(await body.text(), 'ok')
   assert.strictEqual(attempts, 5)
+})
+
+test('a request fails once three connections in a row were lost before it was sent', async (t) => {
+  // Answers before any request, so that the client discards each connection.
+  let connections = 0
+  const server = net.createServer((socket) => {
+    connections++
+    socket.on('error', () => {})
+    socket.end('HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n')
+  })
+  t.after(() => server.close())
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+
+  const runaway = Promise.withResolvers()
+  const client = new Client(`http://127.0.0.1:${server.address().port}`, {
+    connect (opts, callback) {
+      if (connections > 10) {
+        // Left pending, for destroy() to cancel.
+        runaway.resolve('runaway')
+        return
+      }
+      const socket = net.connect({ host: opts.hostname, port: Number(opts.port) })
+      socket.once('error', callback)
+      // The answer is there before the client gets the connection.
+      socket.once('readable', () => callback(null, socket))
+    }
+  })
+  t.after(() => client.destroy())
+
+  const outcome = await Promise.race([
+    client.request({ path: '/', method: 'GET' }).then(() => 'answered', (err) => err),
+    runaway.promise
+  ])
+
+  assert.strictEqual(outcome.code, 'UND_ERR_SOCKET')
+  assert.strictEqual(outcome.message, 'bad response')
+  assert.strictEqual(connections, 3)
+})
+
+test('a request that was not sent survives a TLS error on the connection', async (t) => {
+  let connections = 0
+  const server = createServer((req, res) => res.end(req.url))
+  server.on('connection', () => connections++)
+  t.after(() => server.close())
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+
+  const client = new Client(`http://127.0.0.1:${server.address().port}`)
+  t.after(() => client.destroy())
+
+  const first = Promise.withResolvers()
+  client.dispatch({ path: '/first', method: 'GET' }, {
+    onConnect () {},
+    onHeaders () {},
+    onData () {},
+    onComplete () {
+      // The error is emitted once this response has completed, while the second
+      // request waits. Like OpenSSL's errors, it names no system call.
+      client[kSocket].destroy(Object.assign(new Error('synthetic'), { code: 'ERR_SSL_BAD_RECORD_TYPE' }))
+      first.resolve()
+    },
+    onError: first.reject
+  })
+  const second = client.request({ path: '/second', method: 'GET' })
+
+  await first.promise
+  const { statusCode, body } = await second
+  assert.strictEqual(statusCode, 200)
+  assert.strictEqual(await body.text(), '/second')
+  assert.strictEqual(connections, 2)
 })
