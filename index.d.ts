@@ -168,15 +168,15 @@ export namespace Dispatcher {
     /**
      * The time, in milliseconds, allowed to receive complete response headers.
      * Use `0` to disable it. HTTP/1.1 parser timeouts use lower-overhead fast
-     * timers with a target resolution around 500 ms, so they are not guaranteed
-     * to fire with exact millisecond precision.
+     * timers with a target resolution around 500 ms, so the timeout can expire
+     * about 500 ms before or after this time.
      */
     headersTimeout?: number | null | undefined
     /**
      * The time, in milliseconds, allowed between response body chunks. Use `0`
      * to disable it. HTTP/1.1 parser timeouts use lower-overhead fast timers
-     * with a target resolution around 500 ms, so they are not guaranteed to
-     * fire with exact millisecond precision.
+     * with a target resolution around 500 ms, so the timeout can expire about
+     * 500 ms before or after this time.
      */
     bodyTimeout?: number | null | undefined
     reset?: boolean | null | undefined
@@ -257,15 +257,20 @@ export namespace Client {
      * The time, in milliseconds, allowed to receive complete response headers.
      * Use `0` to disable it. Defaults to 300 seconds. HTTP/1.1 parser timeouts
      * use lower-overhead fast timers with a target resolution around 500 ms, so
-     * they are not guaranteed to fire with exact millisecond precision.
+     * the timeout can expire about 500 ms before or after this time.
      */
     headersTimeout?: number
+    /**
+     * The time, in milliseconds, the built-in connector allows for a connection
+     * to be established. Use `0` to disable it. Defaults to 10 seconds. It uses
+     * the same fast timers as `headersTimeout`.
+     */
     connectTimeout?: number
     /**
      * The time, in milliseconds, allowed between response body chunks. Use `0`
      * to disable it. Defaults to 300 seconds. HTTP/1.1 parser timeouts use
-     * lower-overhead fast timers with a target resolution around 500 ms, so they
-     * are not guaranteed to fire with exact millisecond precision.
+     * lower-overhead fast timers with a target resolution around 500 ms, so the
+     * timeout can expire about 500 ms before or after this time.
      */
     bodyTimeout?: number
     keepAliveTimeout?: number
