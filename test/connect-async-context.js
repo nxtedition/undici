@@ -7,7 +7,7 @@ const http = require('node:http')
 const https = require('node:https')
 const { test } = require('node:test')
 const pem = require('@metcoder95/https-pem')
-const { Client } = require('..')
+const { Client, buildConnector } = require('..')
 
 const storage = new AsyncLocalStorage()
 
@@ -52,14 +52,29 @@ for (const protocol of ['http', 'https']) {
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
 
+    let identityStore
+    let callbackStore
+    const connect = buildConnector({
+      ca: pem.cert,
+      checkServerIdentity () {
+        identityStore = storage.getStore()
+      }
+    })
     const client = new Client(`${protocol}://127.0.0.1:${server.address().port}`, {
-      connect: { ca: pem.cert, checkServerIdentity: () => undefined }
+      connect (opts, callback) {
+        return connect(opts, (...args) => {
+          callbackStore = storage.getStore()
+          callback(...args)
+        })
+      }
     })
     t.after(() => client.close())
 
     assert.deepEqual(await send(client, 'opener'), { body: 'opener', headers: undefined })
     assert.deepEqual(await send(client, 'second'), { body: 'second', headers: undefined })
     assert.equal(sockets, 1)
+    assert.equal(callbackStore, 'opener')
+    if (protocol === 'https') assert.equal(identityStore, 'opener')
   })
 }
 
@@ -82,6 +97,7 @@ for (const protocol of ['http', 'https']) {
     const client = new Client(`${protocol}://lookup.test:${server.address().port}`, {
       connect: {
         ca: pem.cert,
+        autoSelectFamily: true,
         checkServerIdentity: () => undefined,
         lookup (hostname, options, callback) {
           lookups.push([hostname, storage.getStore()])
@@ -116,6 +132,7 @@ for (const hostname of ['lookup.test', '127.0.0.1']) {
     const client = new Client(`https://${hostname}:${server.address().port}`, {
       connect: {
         ca: pem.cert,
+        autoSelectFamily: true,
         checkServerIdentity: () => undefined,
         lookup (hostname, options, callback) {
           setImmediate(callback, null, [{ address: '127.0.0.1', family: 4 }])
@@ -140,22 +157,31 @@ for (const hostname of ['lookup.test', '127.0.0.1']) {
 
 // A failed connection is reported in the context of the request that opened it.
 test('a connect error reaches the request in its own context', async (t) => {
-  const server = http.createServer().listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const { port } = server.address()
-  server.close()
-  await once(server, 'close')
-
-  const client = new Client(`http://127.0.0.1:${port}`)
+  const error = new Error('lookup failed')
+  const connect = buildConnector({
+    lookup (hostname, options, callback) {
+      queueMicrotask(() => callback(error))
+    }
+  })
+  let callbackStore
+  const client = new Client('http://lookup.test', {
+    connect (opts, callback) {
+      return connect(opts, (...args) => {
+        callbackStore = storage.getStore()
+        callback(...args)
+      })
+    }
+  })
   t.after(() => client.destroy())
   const seen = await storage.run('caller', () => new Promise(resolve => {
     client.dispatch({ path: '/', method: 'GET' }, {
       onConnect () {},
       onHeaders () { return true },
       onData () { return true },
-      onComplete () {},
-      onError (err) { resolve([err.code, storage.getStore()]) }
+      onComplete () { resolve() },
+      onError (err) { resolve([err, storage.getStore()]) }
     })
   }))
-  assert.deepEqual(seen, ['ECONNREFUSED', 'caller'])
+  assert.equal(callbackStore, 'caller')
+  assert.deepEqual(seen, [error, 'caller'])
 })
