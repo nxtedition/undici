@@ -1,6 +1,6 @@
 {
   "name": "@nxtedition/undici",
-  "version": "14.0.10",
+  "version": "14.0.11",
   "publishConfig": {
     "access": "restricted"
   },
