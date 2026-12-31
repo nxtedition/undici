@@ -157,6 +157,15 @@ function can opt into cancellation by returning its connecting `net.Socket` or
 `tls.TLSSocket`. For callback-only connectors and other return values, the
 attempt runs until the callback reports success or failure.
 
+The built-in connector creates sockets in the async context captured when
+this package first loads. Import it at startup, outside any request, so a
+reused socket doesn't carry one request's `AsyncLocalStorage` stores into
+another request's response. The connector callback and custom `lookup`,
+`checkServerIdentity` and `pskCallback` hooks run in the caller's context
+during setup. To keep a request's context in response callbacks, bind those
+callbacks with `AsyncLocalStorage.bind()`. Code after `await client.request()`
+already runs in the caller's context.
+
 A connect attempt that fails with an error coded `UND_ERR_SOCKET` or
 `UND_ERR_INFO` keeps the requests that wait for the connection, and the client
 tries again at once. That is how a socket that closed while it was being set
