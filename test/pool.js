@@ -44,6 +44,11 @@ test('queued requests keep their dispatch options and header values', async (t) 
       return
     }
 
+    if (req.url === '/inherited') {
+      req.pipe(res)
+      return
+    }
+
     res.end(JSON.stringify([req.url, req.headers['x-marker']]))
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -76,13 +81,20 @@ test('queued requests keep their dispatch options and header values', async (t) 
   entry[1][0] = 'changed'
   iterableHeaders.delete(entry)
 
-  assert.strictEqual(pool.stats.queued, 4)
+  const inheritedOptions = Object.create({ path: '/inherited', method: 'POST' })
+  Object.defineProperty(inheritedOptions, 'body', { value: 'original upload' })
+  const inherited = pool.request(inheritedOptions)
+
+  assert.strictEqual(pool.stats.queued, 5)
   release()
-  await hold.body.dump()
-  const responses = await Promise.all([object, flat, tuples, iterable].map(async pending => {
-    const { body } = await pending
-    return body.json()
-  }))
+  const [responses, upload] = await Promise.all([
+    Promise.all([object, flat, tuples, iterable].map(async pending => {
+      const { body } = await pending
+      return body.json()
+    })),
+    inherited.then(({ body }) => body.text()),
+    hold.body.dump()
+  ])
 
   assert.deepStrictEqual(responses, [
     ['/object?tag=one&tag=two', 'first, second'],
@@ -90,6 +102,7 @@ test('queued requests keep their dispatch options and header values', async (t) 
     ['/tuples', 'tuple'],
     ['/iterable', 'iterable, repeated']
   ])
+  assert.strictEqual(upload, 'original upload')
 })
 
 test('throws when connection is infinite', async (t) => {
