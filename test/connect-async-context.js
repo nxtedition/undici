@@ -100,6 +100,42 @@ for (const protocol of ['http', 'https']) {
   })
 }
 
+// A TLS socket keeps its connect options, so the lookup must let go of the
+// caller's store once it has run.
+test('an open socket with a custom lookup does not retain the store of its request', { skip: !global.gc }, async (t) => {
+  const server = https.createServer(pem, (req, res) => {
+    req.resume().on('end', () => res.end('ok'))
+  })
+  t.after(() => server.close())
+  let sockets = 0
+  server.on('connection', () => sockets++)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+
+  const client = new Client(`https://lookup.test:${server.address().port}`, {
+    connect: {
+      ca: pem.cert,
+      checkServerIdentity: () => undefined,
+      lookup (hostname, options, callback) {
+        setImmediate(callback, null, [{ address: '127.0.0.1', family: 4 }])
+      }
+    }
+  })
+  t.after(() => client.close())
+
+  const store = await (async () => {
+    const store = {}
+    await send(client, store)
+    return new WeakRef(store)
+  })()
+  for (let n = 0; n < 20 && store.deref(); n++) {
+    await send(client, 'later')
+    global.gc()
+  }
+  assert.equal(store.deref(), undefined)
+  assert.equal(sockets, 1)
+})
+
 // A failed connection is reported in the context of the request that opened it.
 test('a connect error reaches the request in its own context', async (t) => {
   const server = http.createServer().listen(0, '127.0.0.1')
