@@ -1,0 +1,86 @@
+'use strict'
+
+const assert = require('node:assert/strict')
+const { AsyncLocalStorage } = require('node:async_hooks')
+const { once } = require('node:events')
+const http = require('node:http')
+const https = require('node:https')
+const { test } = require('node:test')
+const pem = require('@metcoder95/https-pem')
+const { Client } = require('..')
+
+const storage = new AsyncLocalStorage()
+
+// Sends one upload in the given store and returns the store seen while its
+// body was read and when its response arrived.
+function send (client, name) {
+  return storage.run(name, () => new Promise((resolve, reject) => {
+    const seen = {}
+    client.dispatch({
+      path: '/',
+      method: 'PUT',
+      body: (async function * () {
+        seen.body = storage.getStore()
+        yield 'hello'
+      })()
+    }, {
+      onConnect () {},
+      onHeaders () {
+        seen.headers = storage.getStore()
+        return true
+      },
+      onData () { return true },
+      onComplete () { resolve(seen) },
+      onError: reject
+    })
+  }))
+}
+
+// A kept-alive socket must not deliver a later response in the context of the
+// request that opened it, while each upload is still read in its own.
+for (const protocol of ['http', 'https']) {
+  test(`a ${protocol} socket does not run in the context of the request that opened it`, async (t) => {
+    const onRequest = (req, res) => {
+      req.resume().on('end', () => res.end('ok'))
+    }
+    const server = protocol === 'https'
+      ? https.createServer(pem, onRequest)
+      : http.createServer(onRequest)
+    t.after(() => server.close())
+    let sockets = 0
+    server.on('connection', () => sockets++)
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+
+    const client = new Client(`${protocol}://127.0.0.1:${server.address().port}`, {
+      connect: { ca: pem.cert, checkServerIdentity: () => undefined }
+    })
+    t.after(() => client.close())
+
+    assert.deepEqual(await send(client, 'opener'), { body: 'opener', headers: undefined })
+    assert.deepEqual(await send(client, 'second'), { body: 'second', headers: undefined })
+    assert.equal(sockets, 1)
+  })
+}
+
+// A failed connection is reported in the context of the request that opened it.
+test('a connect error reaches the request in its own context', async (t) => {
+  const server = http.createServer().listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const { port } = server.address()
+  server.close()
+  await once(server, 'close')
+
+  const client = new Client(`http://127.0.0.1:${port}`)
+  t.after(() => client.destroy())
+  const seen = await storage.run('caller', () => new Promise(resolve => {
+    client.dispatch({ path: '/', method: 'GET' }, {
+      onConnect () {},
+      onHeaders () { return true },
+      onData () { return true },
+      onComplete () {},
+      onError (err) { resolve([err.code, storage.getStore()]) }
+    })
+  }))
+  assert.deepEqual(seen, ['ECONNREFUSED', 'caller'])
+})
