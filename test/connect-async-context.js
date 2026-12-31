@@ -63,6 +63,43 @@ for (const protocol of ['http', 'https']) {
   })
 }
 
+// A custom lookup may read the caller's stores, but the socket that is opened
+// from its callback must not keep them. The server is not on the first address,
+// and Node creates a new handle for the second one from that callback.
+for (const protocol of ['http', 'https']) {
+  test(`a custom lookup for ${protocol} runs in the context of the request, its socket does not`, async (t) => {
+    const onRequest = (req, res) => {
+      req.resume().on('end', () => res.end('ok'))
+    }
+    const server = protocol === 'https'
+      ? https.createServer(pem, onRequest)
+      : http.createServer(onRequest)
+    t.after(() => server.close())
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+
+    const lookups = []
+    const client = new Client(`${protocol}://lookup.test:${server.address().port}`, {
+      connect: {
+        ca: pem.cert,
+        checkServerIdentity: () => undefined,
+        lookup (hostname, options, callback) {
+          lookups.push([hostname, storage.getStore()])
+          setImmediate(callback, null, [
+            { address: '::1', family: 6 },
+            { address: '127.0.0.1', family: 4 }
+          ])
+        }
+      }
+    })
+    t.after(() => client.close())
+
+    assert.deepEqual(await send(client, 'opener'), { body: 'opener', headers: undefined })
+    assert.deepEqual(await send(client, 'second'), { body: 'second', headers: undefined })
+    assert.deepEqual(lookups, [['lookup.test', 'opener']])
+  })
+}
+
 // A failed connection is reported in the context of the request that opened it.
 test('a connect error reaches the request in its own context', async (t) => {
   const server = http.createServer().listen(0, '127.0.0.1')
