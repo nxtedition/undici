@@ -35,6 +35,76 @@ function withTimeout (promise, message) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
 }
 
+test('queued requests keep their dispatch options and header values', async (t) => {
+  let release
+  const server = createServer((req, res) => {
+    if (req.url === '/hold') {
+      release = () => res.end()
+      res.flushHeaders()
+      return
+    }
+
+    if (req.url === '/inherited') {
+      req.pipe(res)
+      return
+    }
+
+    res.end(JSON.stringify([req.url, req.headers['x-marker']]))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const pool = new Pool(`http://127.0.0.1:${server.address().port}`, { connections: 1 })
+  t.after(async () => {
+    await pool.destroy()
+    server.close()
+  })
+
+  const hold = await pool.request({ path: '/hold', method: 'GET' })
+  const markers = ['first', 'second']
+  const query = { tag: ['one', 'two'] }
+  const opts = { path: '/object', method: 'GET', headers: { 'x-marker': markers }, query }
+  const object = pool.request(opts)
+  opts.path = '/changed'
+  markers[0] = 'changed'
+  query.tag[0] = 'changed'
+
+  const flatHeaders = ['x-marker', ['flat']]
+  const flat = pool.request({ path: '/flat', method: 'GET', headers: flatHeaders })
+  flatHeaders[1][0] = 'changed'
+
+  const tupleHeaders = [['x-marker', ['tuple']]]
+  const tuples = pool.request({ path: '/tuples', method: 'GET', headers: tupleHeaders })
+  tupleHeaders[0][1][0] = 'changed'
+
+  const entry = ['x-marker', ['iterable']]
+  const iterableHeaders = new Set([entry, ['x-marker', 'repeated']])
+  const iterable = pool.request({ path: '/iterable', method: 'GET', headers: iterableHeaders })
+  entry[1][0] = 'changed'
+  iterableHeaders.delete(entry)
+
+  const inheritedOptions = Object.create({ path: '/inherited', method: 'POST' })
+  Object.defineProperty(inheritedOptions, 'body', { value: 'original upload' })
+  const inherited = pool.request(inheritedOptions)
+
+  assert.strictEqual(pool.stats.queued, 5)
+  release()
+  const [responses, upload] = await Promise.all([
+    Promise.all([object, flat, tuples, iterable].map(async pending => {
+      const { body } = await pending
+      return body.json()
+    })),
+    inherited.then(({ body }) => body.text()),
+    hold.body.dump()
+  ])
+
+  assert.deepStrictEqual(responses, [
+    ['/object?tag=one&tag=two', 'first, second'],
+    ['/flat', 'flat'],
+    ['/tuples', 'tuple'],
+    ['/iterable', 'iterable, repeated']
+  ])
+  assert.strictEqual(upload, 'original upload')
+})
+
 test('throws when connection is infinite', async (t) => {
   t = tspl(t, { plan: 2 })
 
