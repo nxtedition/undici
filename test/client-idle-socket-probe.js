@@ -5,6 +5,7 @@ const assert = require('node:assert')
 const { once } = require('node:events')
 const { stat } = require('node:fs')
 const { createServer } = require('node:http')
+const net = require('node:net')
 const { setImmediate: waitImmediate } = require('node:timers/promises')
 const { Worker } = require('node:worker_threads')
 const { Client } = require('..')
@@ -119,4 +120,51 @@ test('an idle socket without a file descriptor is validated by the event loop', 
   const res = await client.request({ path: '/second', method: 'GET' })
   assert.strictEqual(await res.body.text(), 'ok')
   assert.strictEqual(disconnects.length, 0)
+})
+
+test('bytes waiting in the socket reader discard the idle socket', async (t) => {
+  const server = createServer((req, res) => res.end('ok'))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const { port } = server.address()
+
+  // An https: client reads through onread, also when its connector returns a
+  // plaintext socket.
+  let socket
+  let onread
+  const client = new Client(`https://127.0.0.1:${port}`, {
+    keepAliveTimeout: 60e3,
+    connect (opts, callback) {
+      onread = opts.onread
+      socket = net.connect({ host: '127.0.0.1', port, onread })
+      socket.once('connect', () => callback(null, socket))
+    }
+  })
+  t.after(() => client.destroy())
+  const other = new Client(`http://127.0.0.1:${port}`)
+  t.after(() => other.destroy())
+
+  const first = await client.request({ path: '/first', method: 'GET' })
+  await first.body.dump()
+  await waitImmediate()
+
+  // The reader received an unsolicited response in this turn of the event
+  // loop. It cannot be parsed while the other client's parser runs.
+  const second = await new Promise((resolve, reject) => {
+    other.dispatch({ path: '/', method: 'GET' }, {
+      onConnect () {},
+      onHeaders () {
+        const bytes = Buffer.from('HTTP/1.1 200 OK\r\nPoisoned: true\r\nContent-Length: 0\r\n\r\n')
+        onread.callback.call(socket, bytes.length, bytes)
+        client.request({ path: '/second', method: 'GET' }).then(resolve, reject)
+        return true
+      },
+      onData () { return true },
+      onComplete () {},
+      onError: reject
+    })
+  })
+  assert.strictEqual(second.headers.poisoned, undefined)
+  assert.strictEqual(await second.body.text(), 'ok')
 })
